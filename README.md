@@ -169,7 +169,7 @@ eSPL is initially focused on STMicroelectronics STM32 microcontrollers.
 |---|---|
 | STM32G0 | Reference implementation (v0.20.0-dev); development paused, hardware test pending |
 | STM32G4 | Release candidate (v0.18.0); FULL/FAST host-verified, selected tests hardware-verified on NUCLEO-G431RB and NUCLEO-G474RE |
-| STM32H7 | Planned |
+| STM32H7 | Development snapshot (v0.4.0-dev); STM32H743 / H753, FULL/FAST host-verified, most modules exercised on NUCLEO-H753ZI |
 | Other MCU families | Future development |
 
 Support is defined at the MCU, peripheral, and feature level. A family name does not imply that every device or peripheral feature has been implemented or verified.
@@ -225,6 +225,7 @@ Test coverage, known limitations, supported silicon revisions, and verification 
 | `eSPL/Common/Inc` | Shared headers: `SPL_Status`, validation level, compiler abstraction |
 | `eSPL/G0` | STM32G0 drivers (`Inc`, `Src`, `Private`), CMSIS, CMake integration, start project, API reference, README, release notes |
 | `eSPL/G4` | STM32G4 drivers (`Inc`, `Src`, `Private`), CMSIS, example, README, release notes |
+| `eSPL/H7` | STM32H7 drivers (`Inc`, `Src`, `Private`), CMSIS, README, release notes |
 
 Each family README explains how to add the library to a project. Verification tooling, test suites and design documents are not part of the published package. ST reference manuals and errata sheets are cited by document number and are not redistributed.
 
@@ -268,7 +269,7 @@ Performance matters, but not at the expense of undocumented hardware behavior.
 
 **eSPL is under active development.**
 
-The STM32G4 implementation is under active development; the STM32G0 implementation is kept as a reference. Additional hardware conformance tests, device coverage, and verification evidence remain part of the development roadmap.
+The STM32G4 and STM32H7 implementations are under active development; the STM32G0 implementation is kept as a reference. Additional hardware conformance tests, device coverage, and verification evidence remain part of the development roadmap.
 
 Until a verified release is published, users should review the supported device list, known issues, and API contracts before deploying eSPL in production systems.
 
