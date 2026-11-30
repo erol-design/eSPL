@@ -43,6 +43,27 @@ typedef struct
 #define ETH_FLAG_NO_BROADCAST 0x4U  /* DBF: reject broadcast frames */
 #define ETH_FLAG_MASK 0x7U
 
+/* ETH_Config.offload (RM0433 58.5.5 checksum offload engine). Default (0): every checksum is the software's.
+ * ETH_OFFLOAD_TX_CSUM: every queued frame has TDES3.CIC = 11: the MAC computes and inserts the IPv4 header checksum and the
+ * TCP / UDP / ICMP checksum including the pseudo-header (the checksum field contents are ignored; ICMP over IPv4: the field
+ * must be 0x0000, RM Note). Non-IP frames (ARP) pass unchanged. Preconditions held by this driver: Tx store-and-forward
+ * (MTLTQOMR.TSF) and frames <= ETH_FRAME_MAX = 1514 B, below TxQSize - (PBL + 7) x 4 = 2048 - 156 = 1892 B (RM 58.5.5).
+ * A checksum engine error is reported in the TDES3 write-back (IHE bit 0, PCE bit 12, both in ES): ETH_TxReclaim answers
+ * SPL_ERR_HW for that frame.
+ * ETH_OFFLOAD_RX_CSUM (AIDP FINAL-001): MACCR.IPC = 1, the receive checksum offload engine checks the IPv4 header checksum and
+ * the TCP / UDP / ICMP checksum of IPv4 frames (RM 58.5.5 Table 554); MTLRQOMR.DIS_TCP_EF = 1, so a frame whose only error is
+ * a checksum error is NOT dropped by the MTL but delivered with its status (otherwise it vanishes uncounted). The result of
+ * a held frame is read with ETH_RxGetCsum; the engine verdict never drops a frame by itself (the caller decides). */
+#define ETH_OFFLOAD_TX_CSUM 0x1U
+#define ETH_OFFLOAD_RX_CSUM 0x2U
+#define ETH_OFFLOAD_MASK 0x3U
+
+/* ETH_RxGetCsum results (RDES1 write-back of the held frame, RM0433 Table 584). */
+#define ETH_RXCSUM_NONE 0U /* not checked: offload off, no RDES1 status, not IPv4 (ARP, IPv6), fragment, protocol other than
+                            * TCP / UDP / ICMP, engine bypassed (IPCB): the software must check */
+#define ETH_RXCSUM_OK 1U   /* IPv4 header checksum and TCP / UDP / ICMP checksum (and payload length) checked and correct */
+#define ETH_RXCSUM_BAD 2U  /* IPHE (IPv4 / IPv6 header) or IPCE (payload checksum or length) set */
+
 /* Frame size limits of the driver (no VLAN, no jumbo). */
 #define ETH_FRAME_MAX 1514U      /* destination + source + type + payload, without CRC */
 #define ETH_RING_MIN 4U
@@ -82,6 +103,7 @@ typedef struct
     uint8_t *rx_buf;      /* rx_count buffers of rx_buf_size bytes, back to back (4-byte aligned) */
     uint32_t rx_buf_size; /* multiple of 4, ETH_RXBUF_MIN .. ETH_RXBUF_MAX, at least 1536 for full frames */
     uint32_t flags;       /* ETH_FLAG_* */
+    uint32_t offload;     /* ETH_OFFLOAD_* (0: none) */
 } ETH_Config;
 
 /* Driver state (private fields), caller-owned. Zero it before the first ETH_Init. */
@@ -103,13 +125,17 @@ typedef struct
     uint32_t rx_buf_size;
     uint32_t rx_next;   /* next descriptor to poll */
     uint32_t rx_held;   /* 1 while a polled frame has not been released */
+    uint32_t tx_cic;    /* TDES3.CIC bits ORed into every queued frame (ETH_OFFLOAD_TX_CSUM) */
+    uint32_t rx_ipc;    /* 1: MACCR.IPC set by ETH_Init (ETH_OFFLOAD_RX_CSUM) */
 } ETH_Handle;
 
     /* STATE: SYSCFG clock off, or any of ETH1MAC / ETH1TX / ETH1RX clocks on (EPIS may change only with them off). */
     SPL_Status ETH_SelectRmii(void);
     /* Software reset, MTL / MAC / DMA setup. The MAC transmitter / receiver and the DMA are NOT started (ETH_Start).
      * PARAM: see ETH_Config. STATE: an ETH clock off, EPIS != RMII, or MAC / DMA already running. SPL_ERR_TIMEOUT: reset did
-     * not end within poll_budget (no PHY clock?): the peripheral is partly reset, retry after RCC reset. */
+     * not end within poll_budget (no PHY clock?): the peripheral is partly reset, retry after RCC reset. PARAM also: a bit
+     * outside ETH_OFFLOAD_MASK in cfg->offload. ETH_OFFLOAD_RX_CSUM sets MACCR.IPC and MTLRQOMR.DIS_TCP_EF (both cleared
+     * otherwise). */
     SPL_Status ETH_Init(ETH_Handle *h, const ETH_Config *cfg);
     /* Starts the DMA (Rx, Tx), then the MAC (TE, RE). STATE: not initialised or already running. */
     SPL_Status ETH_Start(ETH_Handle *h);
@@ -129,7 +155,8 @@ typedef struct
      * the operation did not end within poll_budget. */
     SPL_Status ETH_MdioRead(const ETH_Handle *h, uint32_t phy, uint32_t reg, uint16_t *val);
     SPL_Status ETH_MdioWrite(const ETH_Handle *h, uint32_t phy, uint32_t reg, uint16_t val);
-    /* Queues one frame (len 1 .. ETH_FRAME_MAX, no copy). STATE: not running. SPL_WOULD_BLOCK: no free descriptor. */
+    /* Queues one frame (len 1 .. ETH_FRAME_MAX, no copy; with ETH_OFFLOAD_TX_CSUM the MAC inserts the checksums). STATE: not
+     * running. SPL_WOULD_BLOCK: no free descriptor. */
     SPL_Status ETH_TxSubmit(ETH_Handle *h, const uint8_t *buf, uint32_t len);
     /* Returns the oldest finished Tx buffer. SPL_WOULD_BLOCK: none finished. SPL_ERR_HW: finished with an error (*status =
      * TDES3 write-back word; the buffer is returned and the descriptor freed anyway). *status may be set on SPL_OK too. */
@@ -140,6 +167,11 @@ typedef struct
     SPL_Status ETH_RxPoll(ETH_Handle *h, uint8_t **buf, uint32_t *len, uint32_t *status);
     /* Gives the held descriptor back to the DMA. STATE: nothing held. */
     SPL_Status ETH_RxRelease(ETH_Handle *h);
+    /* *result = ETH_RXCSUM_NONE / OK / BAD for the frame held since the last ETH_RxPoll (OK or ERR_HW), from its RDES1
+     * write-back: NONE unless the handle has ETH_OFFLOAD_RX_CSUM and RDES3.RS1V and LD are set; BAD when IPCE is set, or IPHE
+     * with IPV4 or IPV6 (IPHE is valid only then); OK when IPV4 is set, IPV6, IPCB, IPHE and IPCE are clear and the payload
+     * type is UDP, TCP or ICMP; NONE otherwise. Reads the descriptor only. PARAM: NULL. STATE: not initialised, nothing held. */
+    SPL_Status ETH_RxGetCsum(const ETH_Handle *h, uint32_t *result);
     SPL_Status ETH_GetDmaStatus(uint32_t *flags);
     /* PARAM: mask has a bit outside ETH_DMA_IRQ_MASK | ETH_DMA_AIS | ETH_DMA_NIS (write 1 to clear). */
     SPL_Status ETH_ClearDmaStatus(uint32_t mask);

@@ -25,8 +25,9 @@
  * (check value 0xCBF43926 for "123456789", host device model only, silicon: HW-056 / HW-057).
  * CRC_IDR is never accessed (width contradiction in the RM, HW-055; provisional decision D-4).
  * Names Start (CRC_Start restarts with DR = INIT) and the missing Restart / Reset verb are a
- * provisional naming decision (D-8). Word feeding byte order is not documented by the RM
- * (HW-056): use CRC_Feed8 / CRC_FeedBytes for byte streams. */
+ * provisional naming decision (D-8). Word feeding byte order is not documented by the RM; a
+ * 32-bit store is shifted in from bit 31 (H753 bench, HW-056): for byte streams use
+ * CRC_Feed8 / CRC_FeedBytes (address order, word stores inside). */
 
 #ifdef __cplusplus
 extern "C"
@@ -73,8 +74,11 @@ SPL_Status CRC_Feed8(uint8_t data);
 SPL_Status CRC_Feed16(uint16_t data);
 /* Level: STATE[F] */
 SPL_Status CRC_Feed32(uint32_t data);
-/* CRC-6: length byte stores to CRC_DR in address order (not a watchdog service point; the time is
- * proportional to length, bound owned by the caller). length 0: OK, no access. PARAM: NULL data
+/* CRC-6: feeds length bytes in address order (the result equals length CRC_Feed8 calls). With
+ * REV_IN none / byte and length >= 4 the driver reads CR once and stores 4 bytes per 32-bit DR
+ * store (first byte in bits 31:24), the rest (length mod 4) byte by byte; with REV_IN half word /
+ * word only byte stores (IMP-011, D-4). Not a watchdog service point; the time is proportional
+ * to length, bound owned by the caller. length 0: OK, no access. PARAM: NULL data
  * (0x0 is valid ITCM memory on H743, so NULL is rejected, not read). STATE: CRC clock off.
  * Provisional (D-4). */
 /* Level: PARAM[F] STATE[F] */

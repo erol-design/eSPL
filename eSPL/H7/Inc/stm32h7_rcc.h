@@ -558,6 +558,56 @@ SPL_Status RCC_GetUsbKernelSource(RCC_UsbKernelSrc *src);
 /* Level: PARAM[F] STATE[F,r] UNSUPPORTED[r] BUSY[r] */
 SPL_Status RCC_GetUsbKernelClock(uint32_t hse_hz, uint32_t *hz);
 
+/* ---- SPI kernel clock (RCC-70..72, Docs/v0.4_SPI_CONTRACT.md "RCC", decision K-1 revised 2026-11-30, AIDP Campaign 2
+ * IMP-014) ----
+ * Selector groups (RM0433 8.7.20 / 8.7.22): SPI123 = SPI1/2/3 (D2CCIP1R.SPI123SEL), SPI45 = SPI4/5 (D2CCIP1R.SPI45SEL),
+ * SPI6 (D3CCIPR.SPI6SEL). The two field tables differ, so the source is a logical name mapped to the field code of the
+ * group: SPI123SEL 000 pll1_q_ck, 001 pll2_p_ck, 010 pll3_p_ck, 011 I2S_CKIN, 100 per_ck; SPI45SEL / SPI6SEL 000 APB clock
+ * (rcc_pclk2 / rcc_pclk4), 001 pll2_q_ck, 010 pll3_q_ck, 011 hsi_ker_ck, 100 csi_ker_ck, 101 hse_ck; other codes reserved
+ * (kernel clock disabled). */
+typedef enum
+{
+    RCC_SPIKER_SPI123 = 0U,
+    RCC_SPIKER_SPI45 = 1U,
+    RCC_SPIKER_SPI6 = 2U
+} RCC_SpiKernel;
+
+typedef enum
+{
+    RCC_SPIKSRC_PLL1Q = 0U,  /* SPI123 only */
+    RCC_SPIKSRC_PER = 1U,    /* SPI123 only: per_ck (CKPERSEL) */
+    RCC_SPIKSRC_PCLK = 2U,   /* SPI45 (rcc_pclk2) / SPI6 (rcc_pclk4) only */
+    RCC_SPIKSRC_HSI = 3U,    /* SPI45 / SPI6 only: hsi_ker_ck = 64 MHz >> HSIDIV */
+    RCC_SPIKSRC_CSI = 4U,    /* SPI45 / SPI6 only: csi_ker_ck = 4 MHz */
+    RCC_SPIKSRC_HSE = 5U,    /* SPI45 / SPI6 only: hse_ck */
+    RCC_SPIKSRC_PLL2 = 6U,   /* pll2_p_ck (SPI123) / pll2_q_ck (SPI45, SPI6): not selectable (SPL_ERR_UNSUPPORTED) */
+    RCC_SPIKSRC_PLL3 = 7U,   /* pll3_p_ck (SPI123) / pll3_q_ck (SPI45, SPI6): not selectable (SPL_ERR_UNSUPPORTED) */
+    RCC_SPIKSRC_I2SCKIN = 8U /* SPI123 only, external pin clock: not selectable (SPL_ERR_UNSUPPORTED) */
+} RCC_SpiKernelSrc;
+
+/* RCC-70. Check order: PARAM (grp > 2, src > 8, src not in the table of the group), UNSUPPORTED (PLL2, PLL3, I2S_CKIN: the SPL
+ * configures neither PLL2 nor PLL3; the frequency of I2S_CKIN is unknown and a stopped I2S_CKIN would block the mux), same source
+ * -> OK (no write), HW (the current code is reserved: no clock, the mux cannot switch), STATE (a running member of the group: bus
+ * clock on and SPI_CR1.SPE = 1, every level; the new source not ready. The OLD source is not checked, unlike the other
+ * selectors: RM0433 "Clock switches and gating" asks for a clock on both inputs, but the SPL PLL1 configuration leaves
+ * pll1_q_ck, the SPI123SEL reset code, off and the H753 board switched from it to per_ck, HW-126), BUSY (hsi_ker_ck is the new or the old source and
+ * HSIDIVF = 0; VOS transition when hsi_ker_ck is the new source), STATE (new hsi_ker_ck above RM0433 Table 60 for the current
+ * VOS: SPI123 200 / 200 / 150 / 100 MHz, SPI45 / SPI6 125 / 100 / 75 / 50 MHz for VOS0..3). The ceiling of pll1_q_ck, per_ck
+ * and hse_ck is not checked (caller: RCC_GetSpiKernelClock gives the value). RMW of the selector field only, read-back mismatch
+ * -> HW. After a change the caller rewrites the SPI baud prescaler (SCK = kernel clock / (2 << MBR)). */
+/* Level: PARAM[F] STATE[F,r] UNSUPPORTED[F] HW[r] BUSY[r] */
+SPL_Status RCC_SetSpiKernelSource(RCC_SpiKernel grp, RCC_SpiKernelSrc src);
+/* RCC-71. *src = the logical source of the current field code. HW: reserved code. PARAM: grp > 2, NULL src. */
+/* Level: PARAM[F] HW[r] */
+SPL_Status RCC_GetSpiKernelSource(RCC_SpiKernel grp, RCC_SpiKernelSrc *src);
+/* RCC-72. *hz = the kernel clock of an SPI instance (spi_ker_ck): pll1_q_ck (integer mode; STATE: PLL1 not ready or Q output
+ * off), per_ck (see RCC_GetPerKernelClock), APB clock (RCC_GetClocks pclk2_hz / pclk4_hz), hsi_ker_ck (STATE: HSI off / not
+ * ready; BUSY: HSIDIVF = 0), csi_ker_ck 4 MHz (STATE: CSI off / not ready), hse_ck = hse_hz (STATE: HSE off / not ready or
+ * hse_hz = 0). UNSUPPORTED: PLL2, PLL3, I2S_CKIN. HW: reserved code. PARAM: instance not SPI1..6, NULL hz, hse_hz outside 4..48
+ * / 50 MHz (checked for every source). *hz is written only on OK. */
+/* Level: PARAM[F,r] STATE[F,r] UNSUPPORTED[r] HW[r] BUSY[r] */
+SPL_Status RCC_GetSpiKernelClock(const SPI_TypeDef *instance, uint32_t hse_hz, uint32_t *hz);
+
 /* Level: HW[r] */
 SPL_Status RCC_EnableHseCss(void);
 /* Level: PARAM[F] */

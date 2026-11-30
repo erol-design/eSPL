@@ -103,12 +103,29 @@ SPL_Status CRC_Feed32(uint32_t data)
 
 SPL_Status CRC_FeedBytes(const uint8_t *data, uint32_t length)
 {
-    uint32_t i;
+    uint32_t i = 0U;
+    uint32_t rev_in;
     volatile uint8_t *dr = (volatile uint8_t *)&CRC->DR;
 
     SPL_REQUIRE(data != NULL, SPL_ERR_PARAM); /* also for length 0: a NULL pointer is never valid */
     SPL_REQUIRE(Crc_ClockOn() != 0U, SPL_ERR_STATE);
-    for (i = 0U; i < length; i++)
+    if (length >= 4U)
+    {
+        rev_in = (CRC->CR & CRC_CR_REV_IN) >> CRC_CR_REV_IN_Pos;
+        if (rev_in <= CRC_REV_IN_BYTE)
+        {
+            /* Word path (Campaign 2 IMP-011): with REV_IN none / byte a 32-bit store whose bits 31:24 hold the first
+             * byte is shifted in MSB first, so it equals four byte stores in address order (bench HW-056). The word
+             * is built from byte loads: no alignment requirement, no pointer cast. REV_IN half word / word reflect
+             * across bytes and keep the byte path. */
+            for (; (length - i) >= 4U; i += 4U)
+            {
+                CRC->DR = ((uint32_t)data[i] << 24) | ((uint32_t)data[i + 1U] << 16) |
+                          ((uint32_t)data[i + 2U] << 8) | (uint32_t)data[i + 3U];
+            }
+        }
+    }
+    for (; i < length; i++)
     {
         *dr = data[i]; /* byte stores in address order: byte order = address order */
     }

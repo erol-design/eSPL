@@ -20,6 +20,7 @@
 #include "stm32h7_fmc_run.h"
 #include "stm32h7_sdmmc_run.h"
 #include "stm32h7_usb_run.h"
+#include "stm32h7_spi_run.h"
 
 #define RCC_HSI_HZ CLK_MHZ(64U)
 #define RCC_CSI_HZ CLK_MHZ(4U)
@@ -2943,4 +2944,272 @@ SPL_Status RCC_GetUsbKernelClock(uint32_t hse_hz, uint32_t *hz)
         return st;
     }
     return RCC_Pll1Sel(&r, hse_hz, 0U, 1U, hz);
+}
+
+/* SPI kernel clock selector (Docs/v0.4_SPI_CONTRACT.md "RCC", RCC-70..72; AIDP Campaign 2 IMP-014). */
+#define RCC_SPIKER_NGROUP 3U
+#define RCC_SPIKSRC_COUNT 9U
+#define RCC_SPI_NOCODE 0xFFU
+
+/* Field code of a logical source per group (RCC_SPI_NOCODE: not in the table of the group). Rows: SPI123, SPI45 / SPI6;
+ * columns: PLL1Q, PER, PCLK, HSI, CSI, HSE, PLL2, PLL3, I2SCKIN. */
+static const uint8_t rcc_spi_code[2][RCC_SPIKSRC_COUNT] = {
+    {0U, 4U, RCC_SPI_NOCODE, RCC_SPI_NOCODE, RCC_SPI_NOCODE, RCC_SPI_NOCODE, 1U, 2U, 3U},
+    {RCC_SPI_NOCODE, RCC_SPI_NOCODE, 0U, 3U, 4U, 5U, 1U, 2U, RCC_SPI_NOCODE}};
+
+/* Pure helpers (Tools/pure_checks.txt): table lookups or plain register reads, no side effect. */
+
+/* Logical source of a field code (RCC_SPIKSRC_COUNT: reserved code). */
+static uint32_t RCC_SpiSrcOfCode(uint32_t grp, uint32_t code)
+{
+    uint32_t row = (grp == 0U) ? 0U : 1U;
+    uint32_t i;
+
+    for (i = 0U; i < RCC_SPIKSRC_COUNT; i++)
+    {
+        if ((uint32_t)rcc_spi_code[row][i] == code)
+        {
+            return i;
+        }
+    }
+    return RCC_SPIKSRC_COUNT;
+}
+
+/* Current field code of a group (RM0433 8.7.20 SPI123SEL [14:12] / SPI45SEL [18:16], 8.7.22 SPI6SEL [30:28]). */
+static uint32_t RCC_SpiSel(uint32_t grp)
+{
+    uint32_t v;
+
+    if (grp == 0U)
+    {
+        v = (RCC->D2CCIP1R & RCC_D2CCIP1R_SPI123SEL_Msk) >> RCC_D2CCIP1R_SPI123SEL_Pos;
+    }
+    else if (grp == 1U)
+    {
+        v = (RCC->D2CCIP1R & RCC_D2CCIP1R_SPI45SEL_Msk) >> RCC_D2CCIP1R_SPI45SEL_Pos;
+    }
+    else
+    {
+        v = (RCC->D3CCIPR & RCC_D3CCIPR_SPI6SEL_Msk) >> RCC_D3CCIPR_SPI6SEL_Pos;
+    }
+    return v;
+}
+
+/* 1 when the selectable source src is running (the new input of the mux). The APB clock always runs; PLL2 / PLL3 /
+ * I2S_CKIN are never selected or measured (UNSUPPORTED before this is called): 0. */
+static uint32_t RCC_SpiSrcPresent(uint32_t src)
+{
+    uint32_t cr = RCC->CR;
+    uint32_t ok;
+
+    switch (src)
+    {
+    case (uint32_t)RCC_SPIKSRC_PLL1Q:
+        ok = (((cr & RCC_CR_PLL1RDY) != 0U) && ((RCC->PLLCFGR & RCC_PLLCFGR_DIVQ1EN) != 0U)) ? 1U : 0U;
+        break;
+    case (uint32_t)RCC_SPIKSRC_PER:
+        ok = RCC_PerSrcPresent(RCC_PerSel()); /* CKPERSEL = 11 (off): 0 */
+        break;
+    case (uint32_t)RCC_SPIKSRC_PCLK:
+        ok = 1U;
+        break;
+    case (uint32_t)RCC_SPIKSRC_HSI:
+        ok = (((cr & RCC_CR_HSION) != 0U) && ((cr & RCC_CR_HSIRDY) != 0U)) ? 1U : 0U;
+        break;
+    case (uint32_t)RCC_SPIKSRC_CSI:
+        ok = (((cr & RCC_CR_CSION) != 0U) && ((cr & RCC_CR_CSIRDY) != 0U)) ? 1U : 0U;
+        break;
+    case (uint32_t)RCC_SPIKSRC_HSE:
+        ok = (((cr & RCC_CR_HSEON) != 0U) && ((cr & RCC_CR_HSERDY) != 0U)) ? 1U : 0U;
+        break;
+    default: /* PLL2, PLL3, I2S_CKIN */
+        ok = 0U;
+        break;
+    }
+    return ok;
+}
+
+/* RM0433 Table 60 ceiling of the group for a VOS (SPI123 200 / 200 / 150 / 100, SPI45 / SPI6 125 / 100 / 75 / 50 MHz). */
+static uint32_t ClkLim_SpiKernel(uint32_t grp, PWR_Vos vos)
+{
+    static const uint32_t lim[2][4] = {{CLK_MHZ(200U), CLK_MHZ(200U), CLK_MHZ(150U), CLK_MHZ(100U)},
+                                       {CLK_MHZ(125U), CLK_MHZ(100U), CLK_MHZ(75U), CLK_MHZ(50U)}};
+    return lim[(grp == 0U) ? 0U : 1U][(uint32_t)vos & 3U];
+}
+
+SPL_Status RCC_SetSpiKernelSource(RCC_SpiKernel grp, RCC_SpiKernelSrc src)
+{
+    uint32_t g = (uint32_t)grp;
+    uint32_t s = (uint32_t)src;
+    uint32_t code;
+    uint32_t cur;
+    uint32_t hsi_hz;
+    volatile uint32_t *reg;
+    uint32_t msk;
+    uint32_t pos;
+    PWR_VosStatus vs;
+    SPL_Status st;
+
+    SPL_REQUIRE(g < RCC_SPIKER_NGROUP, SPL_ERR_PARAM);
+    SPL_REQUIRE(s < RCC_SPIKSRC_COUNT, SPL_ERR_PARAM);
+    code = (uint32_t)rcc_spi_code[(g == 0U) ? 0U : 1U][(s < RCC_SPIKSRC_COUNT) ? s : 0U];
+    SPL_REQUIRE(code != RCC_SPI_NOCODE, SPL_ERR_PARAM); /* not a source of this group */
+    SPL_REQUIRE((s != (uint32_t)RCC_SPIKSRC_PLL2) && (s != (uint32_t)RCC_SPIKSRC_PLL3) &&
+                    (s != (uint32_t)RCC_SPIKSRC_I2SCKIN),
+                SPL_ERR_UNSUPPORTED); /* PLL2 / PLL3 not configured by the SPL; I2S_CKIN frequency unknown */
+    if (RCC_SpiSel(g) == code)
+    {
+        return SPL_OK;
+    }
+    cur = RCC_SpiSrcOfCode(g, RCC_SpiSel(g));
+    if (cur >= RCC_SPIKSRC_COUNT)
+    {
+        return SPL_ERR_HW; /* reserved code: kernel clock disabled, the mux cannot switch */
+    }
+    if (Spi_GroupRunning(g) != 0U)
+    {
+        return SPL_ERR_STATE; /* the kernel clock of a running SPI would change (RCC-70) */
+    }
+    /* Only the new input must run. RM0433 "Clock switches and gating" asks for both inputs; the SPL PLL1 configuration leaves
+     * pll1_q_ck (the SPI123SEL reset code) off, and the H753 board switched away from it to per_ck (HW-126): the old input is
+     * not checked (contract RCC-70). */
+    SPL_REQUIRE(RCC_SpiSrcPresent(s) != 0U, SPL_ERR_STATE); /* new source not ready */
+    if (((s == (uint32_t)RCC_SPIKSRC_HSI) || (cur == (uint32_t)RCC_SPIKSRC_HSI)) &&
+        ((RCC->CR & RCC_CR_HSIDIVF) == 0U))
+    {
+        return SPL_BUSY; /* HSIDIV propagating */
+    }
+    if (s == (uint32_t)RCC_SPIKSRC_HSI)
+    {
+        st = PWR_GetVoltageScaling(&vs);
+        if (st != SPL_OK)
+        {
+            return st;
+        }
+        if ((vs.vos_ready == 0U) || (vs.act_vos_ready == 0U))
+        {
+            return SPL_BUSY; /* VOS transition */
+        }
+        hsi_hz = RCC_HSI_HZ >> ((RCC->CR & RCC_CR_HSIDIV) >> RCC_CR_HSIDIV_Pos);
+        SPL_REQUIRE(hsi_hz <= ClkLim_SpiKernel(g, vs.vos), SPL_ERR_STATE); /* RM0433 Table 60 */
+    }
+    if (g == 0U)
+    {
+        reg = &RCC->D2CCIP1R;
+        msk = RCC_D2CCIP1R_SPI123SEL_Msk;
+        pos = RCC_D2CCIP1R_SPI123SEL_Pos;
+    }
+    else if (g == 1U)
+    {
+        reg = &RCC->D2CCIP1R;
+        msk = RCC_D2CCIP1R_SPI45SEL_Msk;
+        pos = RCC_D2CCIP1R_SPI45SEL_Pos;
+    }
+    else
+    {
+        reg = &RCC->D3CCIPR;
+        msk = RCC_D3CCIPR_SPI6SEL_Msk;
+        pos = RCC_D3CCIPR_SPI6SEL_Pos;
+    }
+    *reg = (*reg & ~msk) | (code << pos); /* plain rw register: RMW keeps the other selectors */
+    return (RCC_SpiSel(g) == code) ? SPL_OK : SPL_ERR_HW;
+}
+
+SPL_Status RCC_GetSpiKernelSource(RCC_SpiKernel grp, RCC_SpiKernelSrc *src)
+{
+    uint32_t v;
+
+    SPL_REQUIRE((uint32_t)grp < RCC_SPIKER_NGROUP, SPL_ERR_PARAM);
+    SPL_REQUIRE(src != NULL, SPL_ERR_PARAM);
+    v = RCC_SpiSrcOfCode((uint32_t)grp, RCC_SpiSel((uint32_t)grp));
+    if (v >= RCC_SPIKSRC_COUNT)
+    {
+        return SPL_ERR_HW;
+    }
+    *src = (RCC_SpiKernelSrc)v;
+    return SPL_OK;
+}
+
+SPL_Status RCC_GetSpiKernelClock(const SPI_TypeDef *instance, uint32_t hse_hz, uint32_t *hz)
+{
+    uint32_t g;
+    uint32_t src;
+    uint32_t v = 0U;
+    uint32_t cr;
+    RCC_Image r;
+    RCC_ClocksTypeDef c;
+    SPL_Status st;
+
+    SPL_REQUIRE(hz != NULL, SPL_ERR_PARAM);
+    if ((instance == SPI1) || (instance == SPI2) || (instance == SPI3))
+    {
+        g = 0U;
+    }
+    else if ((instance == SPI4) || (instance == SPI5))
+    {
+        g = 1U;
+    }
+    else if (instance == SPI6)
+    {
+        g = 2U;
+    }
+    else
+    {
+        return SPL_ERR_PARAM;
+    }
+    cr = RCC->CR;
+    st = RCC_CheckHseHz(hse_hz, cr); /* every source (as RCCK-3) */
+    if (st != SPL_OK)
+    {
+        return st;
+    }
+    src = RCC_SpiSrcOfCode(g, RCC_SpiSel(g));
+    if (src >= RCC_SPIKSRC_COUNT)
+    {
+        return SPL_ERR_HW;
+    }
+    if ((src == (uint32_t)RCC_SPIKSRC_PLL2) || (src == (uint32_t)RCC_SPIKSRC_PLL3) ||
+        (src == (uint32_t)RCC_SPIKSRC_I2SCKIN))
+    {
+        return SPL_ERR_UNSUPPORTED;
+    }
+    if (src == (uint32_t)RCC_SPIKSRC_PER)
+    {
+        return RCC_GetPerKernelClock(hse_hz, hz);
+    }
+    if (src == (uint32_t)RCC_SPIKSRC_PCLK)
+    {
+        st = RCC_GetClocks(hse_hz, &c);
+        if (st != SPL_OK)
+        {
+            return st;
+        }
+        *hz = (g == 1U) ? c.pclk2_hz : c.pclk4_hz;
+        return SPL_OK;
+    }
+    if (RCC_SpiSrcPresent(src) == 0U)
+    {
+        return SPL_ERR_STATE; /* the selected oscillator or the PLL1 Q output is not running */
+    }
+    if (src == (uint32_t)RCC_SPIKSRC_PLL1Q)
+    {
+        RCC_ReadImage(&r);
+        return RCC_Pll1Sel(&r, hse_hz, 0U, 1U, hz);
+    }
+    if (src == (uint32_t)RCC_SPIKSRC_HSE)
+    {
+        if (hse_hz == 0U)
+        {
+            return SPL_ERR_STATE; /* the HSE frequency is not known */
+        }
+        *hz = hse_hz;
+        return SPL_OK;
+    }
+    st = RCC_SourceHz((src == (uint32_t)RCC_SPIKSRC_HSI) ? 0U : 1U, cr, hse_hz, 1U, &v); /* HSI / CSI */
+    if (st != SPL_OK)
+    {
+        return st;
+    }
+    *hz = v;
+    return SPL_OK;
 }

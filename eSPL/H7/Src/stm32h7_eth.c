@@ -20,6 +20,7 @@
 #define TDES3_LD 0x10000000UL
 #define TDES3_FL_MASK 0x00007FFFUL
 #define TDES3_ES 0x00008000UL
+#define TDES3_CIC_FULL 0x00030000UL /* CIC = 11: IP header + payload checksum incl. pseudo-header (RM Table 570) */
 /* RDES3 read / write-back format (RM Tables 582, 586) */
 #define RDES3_OWN 0x80000000UL
 #define RDES3_IOC 0x40000000UL
@@ -29,6 +30,17 @@
 #define RDES3_LD 0x10000000UL
 #define RDES3_ES 0x00008000UL
 #define RDES3_PL_MASK 0x00007FFFUL
+#define RDES3_RS1V 0x04000000UL /* RDES1 status valid (write-back) */
+/* RDES1 write-back (RM0433 Table 584) */
+#define RDES1_PT_MASK 0x00000007UL
+#define RDES1_PT_UDP 1UL
+#define RDES1_PT_TCP 2UL
+#define RDES1_PT_ICMP 3UL
+#define RDES1_IPHE 0x00000008UL
+#define RDES1_IPV4 0x00000010UL
+#define RDES1_IPV6 0x00000020UL
+#define RDES1_IPCB 0x00000040UL
+#define RDES1_IPCE 0x00000080UL
 
 #define ETH_MACCR_RESERVED_KEEP 0x00008000UL /* bit 15: reserved, reset value 1 (RM): read-modify-write keeps it */
 #define ETH_DMACIER_SRC_MASK (ETH_DMA_IRQ_MASK)
@@ -153,6 +165,7 @@ SPL_Status ETH_Init(ETH_Handle *h, const ETH_Config *cfg)
                 SPL_ERR_PARAM);
     SPL_REQUIRE(((Eth_Addr(cfg->tx_ring) | Eth_Addr(cfg->rx_ring) | Eth_Addr(cfg->rx_buf)) & 3U) == 0U, SPL_ERR_PARAM);
     SPL_REQUIRE((cfg->flags & ~ETH_FLAG_MASK) == 0U, SPL_ERR_PARAM);
+    SPL_REQUIRE((cfg->offload & ~ETH_OFFLOAD_MASK) == 0U, SPL_ERR_PARAM);
     SPL_REQUIRE((RCC->AHB1ENR & ETH_CLKS) == ETH_CLKS, SPL_ERR_STATE);
     SPL_REQUIRE((SYSCFG->PMCR & SYSCFG_PMCR_EPIS_SEL_Msk) == ETH_EPIS_RMII, SPL_ERR_STATE);
     SPL_REQUIRE((ETH->MACCR & (ETH_MACCR_TE | ETH_MACCR_RE)) == 0U, SPL_ERR_STATE);
@@ -183,6 +196,8 @@ SPL_Status ETH_Init(ETH_Handle *h, const ETH_Config *cfg)
     h->rx_count = cfg->rx_count;
     h->rx_buf = cfg->rx_buf;
     h->rx_buf_size = cfg->rx_buf_size;
+    h->tx_cic = ((cfg->offload & ETH_OFFLOAD_TX_CSUM) != 0U) ? TDES3_CIC_FULL : 0U;
+    h->rx_ipc = ((cfg->offload & ETH_OFFLOAD_RX_CSUM) != 0U) ? 1U : 0U;
     Eth_ResetRings(h);
 
     /* DMA (RM 58.9.1 step 3-8): fixed burst + address aligned, arbitration fixed (Rx first), burst 32 beats */
@@ -198,14 +213,18 @@ SPL_Status ETH_Init(ETH_Handle *h, const ETH_Config *cfg)
 
     /* MTL (step 1-2): store and forward both ways */
     ETH->MTLTQOMR = (ETH->MTLTQOMR & ~(ETH_MTLTQOMR_TSF | ETH_MTLTQOMR_TTC)) | ETH_MTLTQOMR_TSF;
-    ETH->MTLRQOMR = (ETH->MTLRQOMR & ~(ETH_MTLRQOMR_RSF | ETH_MTLRQOMR_RTC)) | ETH_MTLRQOMR_RSF;
+    /* FINAL-001: with the receive checksum offload a frame with only a checksum error is delivered, not dropped
+     * (DIS_TCP_EF, RM 58.5.5), so the software sees and counts it */
+    ETH->MTLRQOMR = (ETH->MTLRQOMR & ~(ETH_MTLRQOMR_RSF | ETH_MTLRQOMR_RTC | ETH_MTLRQOMR_DISTCPEF)) | ETH_MTLRQOMR_RSF |
+                    ((h->rx_ipc != 0U) ? ETH_MTLRQOMR_DISTCPEF : 0U);
 
     /* MAC (RM 58.9.3): address 0, filter, config (TE / RE stay clear until ETH_Start) */
     ETH->MACA0HR = ((uint32_t)cfg->mac[5] << 8U) | (uint32_t)cfg->mac[4];
     ETH->MACA0LR = ((uint32_t)cfg->mac[3] << 24U) | ((uint32_t)cfg->mac[2] << 16U) | ((uint32_t)cfg->mac[1] << 8U) | (uint32_t)cfg->mac[0];
     ETH->MACPFR = 0U;
     ETH->MACIER = 0U;
-    ETH->MACCR = (ETH->MACCR & ETH_MACCR_RESERVED_KEEP) | ETH_MACCR_ACS | ETH_MACCR_CST | ETH_MACCR_DM | ETH_MACCR_FES;
+    ETH->MACCR = (ETH->MACCR & ETH_MACCR_RESERVED_KEEP) | ETH_MACCR_ACS | ETH_MACCR_CST | ETH_MACCR_DM | ETH_MACCR_FES |
+                 ((h->rx_ipc != 0U) ? ETH_MACCR_IPC : 0U);
     ETH->MACMDIOAR = Eth_MdcCode(cfg->hclk_hz) << ETH_MDIO_CR_POS;
     return ETH_SetRxFilter(cfg->flags);
 }
@@ -439,7 +458,7 @@ SPL_Status ETH_TxSubmit(ETH_Handle *h, const uint8_t *buf, uint32_t len)
     d->d1 = 0U;
     d->d2 = TDES2_IOC | (len & TDES2_B1L_MASK);
     __DSB();
-    d->d3 = TDES3_OWN | TDES3_FD | TDES3_LD | (len & TDES3_FL_MASK);
+    d->d3 = TDES3_OWN | TDES3_FD | TDES3_LD | h->tx_cic | (len & TDES3_FL_MASK);
     h->tx_head = Eth_NextIndex(h->tx_head, h->tx_count);
     h->tx_used++;
     __DSB();
@@ -485,6 +504,11 @@ SPL_Status ETH_RxPoll(ETH_Handle *h, uint8_t **buf, uint32_t *len, uint32_t *sta
     {
         return SPL_WOULD_BLOCK;
     }
+    /* RATIONALE: OWN = 0 was read, so the DMA has written the frame and the write-back words. The caller reads the buffer
+     * next; its address does not depend on d3, and ARMv7-M lets loads from Normal memory (the non-cacheable DMA region
+     * included) be reordered or speculated ahead of this read. The DMB keeps every later read after the OWN check (the
+     * Rx side counterpart of the __DSB before OWN in ETH_TxSubmit / Eth_ArmRx). */
+    __DMB();
     pl = d3 & RDES3_PL_MASK;
     *buf = &h->rx_buf[h->rx_next * h->rx_buf_size];
     *len = pl;
@@ -510,6 +534,39 @@ SPL_Status ETH_RxRelease(ETH_Handle *h)
     ETH->DMACRDTPR = Eth_Addr(&h->rx_ring[h->rx_next]);
     h->rx_next = Eth_NextIndex(h->rx_next, h->rx_count);
     h->rx_held = 0U;
+    return SPL_OK;
+}
+
+SPL_Status ETH_RxGetCsum(const ETH_Handle *h, uint32_t *result)
+{
+    uint32_t d1;
+    uint32_t d3;
+    uint32_t pt;
+    uint32_t r = ETH_RXCSUM_NONE;
+
+    SPL_REQUIRE((h != NULL) && (result != NULL), SPL_ERR_PARAM);
+    SPL_REQUIRE(h->magic == ETH_MAGIC, SPL_ERR_STATE);
+    SPL_REQUIRE(h->rx_held != 0U, SPL_ERR_STATE);
+    d3 = h->rx_ring[h->rx_next].d3;
+    d1 = h->rx_ring[h->rx_next].d1;
+    pt = d1 & RDES1_PT_MASK;
+    if ((h->rx_ipc != 0U) && ((d3 & (RDES3_RS1V | RDES3_LD)) == (RDES3_RS1V | RDES3_LD)))
+    {
+        if (((d1 & RDES1_IPCE) != 0U) || (((d1 & RDES1_IPHE) != 0U) && ((d1 & (RDES1_IPV4 | RDES1_IPV6)) != 0U)))
+        {
+            r = ETH_RXCSUM_BAD;
+        }
+        else if (((d1 & (RDES1_IPV4 | RDES1_IPV6 | RDES1_IPCB | RDES1_IPHE)) == RDES1_IPV4) &&
+                 ((pt == RDES1_PT_UDP) || (pt == RDES1_PT_TCP) || (pt == RDES1_PT_ICMP)))
+        {
+            r = ETH_RXCSUM_OK;
+        }
+        else
+        {
+            /* not checked by the engine (Table 554): the software checks */
+        }
+    }
+    *result = r;
     return SPL_OK;
 }
 
