@@ -1,5 +1,18 @@
 # eSPL STM32H7 release notes
 
+## v0.4.0-dev, update (2026-11-30)
+
+- ETH: optional Tx checksum offload (`ETH_OFFLOAD_TX_CSUM`, IPv4 header and TCP / UDP / ICMP
+  checksum inserted by the MAC) and Rx checksum offload (`ETH_OFFLOAD_RX_CSUM`, per-frame result
+  with `ETH_RxGetCsum`). Both are off by default (new `ETH_Config.offload` field, zero keeps the
+  previous behaviour). Tested on NUCLEO-H753ZI.
+- ETH: `ETH_RxPoll` adds a memory barrier after reading the descriptor ownership bit.
+- RCC: SPI kernel clock selector `RCC_SetSpiKernelSource`, `RCC_GetSpiKernelSource`,
+  `RCC_GetSpiKernelClock` (SPI123, SPI45, SPI6 groups); refused while an SPI of the group runs.
+  Tested on NUCLEO-H753ZI.
+- CRC: `CRC_FeedBytes` writes whole 32-bit words when the input is not reversed (about 4 times
+  faster); the result is unchanged.
+
 ## v0.4.0-dev, first public snapshot (2026-11-27)
 
 - 38 driver modules (see README), FULL / FAST validation levels from a single source.
