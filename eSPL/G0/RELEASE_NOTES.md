@@ -1,5 +1,11 @@
 # eSPL STM32G0 release notes
 
+## v0.20.0-dev (2026-12-01 update)
+
+- Documentation only, no code change: ADC header and source comments in Doxygen form (`@brief`,
+  `@pre`, `@retval`); FDCAN note that a zero-initialised configuration accepts frames with unknown
+  IDs into FIFO 0 (choose `FDCAN_NONMATCH_REJECT`); `Docs/API.md` regenerated.
+
 ## v0.20.0-dev (2026-11-18 examples)
 
 - `Examples/Basic`: 15 one-file driver examples for NUCLEO-G0B1RE (GPIO, EXTI, USART, RCC PLL,

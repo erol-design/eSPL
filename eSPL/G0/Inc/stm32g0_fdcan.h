@@ -55,7 +55,10 @@ typedef struct
     uint32_t tdc_filter; /* TDCF 0..127 mtq */
 } FDCAN_DataTimingTypeDef;
 
-/* RXGFC ANFS/ANFE encoding. */
+/* RXGFC ANFS/ANFE encoding. Caller duty (CCL-2 CAN-03d): the value 0 accepts non-matching frames
+ * into FIFO 0, so a zero-initialised FDCAN_ConfigTypeDef does NOT reject unknown IDs: choose
+ * FDCAN_NONMATCH_REJECT for nonmatch_std / nonmatch_ext, or, when non-matching frames go to a FIFO,
+ * check the matched filter index after FDCAN_TryRead and discard unknown IDs. */
 typedef enum
 {
     FDCAN_NONMATCH_FIFO0 = 0,
@@ -184,7 +187,8 @@ SPL_Status FDCAN_SetDataTiming(FDCAN_GlobalTypeDef *can, const FDCAN_DataTimingT
 /* Level: PARAM[F] STATE[F] */
 SPL_Status FDCAN_SetTestMode(FDCAN_GlobalTypeDef *can, FDCAN_TestModeTypeDef mode);
 /* INIT=1 required; index < configured LSS / LSE (RXGFC). */
-/* Caller: FDCAN_Configure first (it sets LSS and zeroes the filters). */
+/* Caller: FDCAN_Configure first (it sets LSS and zeroes the filters); choose the filter set and the
+ * nonmatch policy so that unknown IDs are rejected or discarded (CCL-2 CAN-03d). */
 /* Level: PARAM[F] STATE[F] */
 SPL_Status FDCAN_SetStdFilter(FDCAN_GlobalTypeDef *can, uint32_t index,
                               const FDCAN_FilterTypeDef *filter);

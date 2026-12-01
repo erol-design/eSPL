@@ -1,4 +1,23 @@
-/* SPDX-License-Identifier: MIT */
+/**
+ * @file    stm32g0_adc.h
+ * @brief   Non-blocking ADC1 driver interface for STM32G0.
+ * @license SPDX-License-Identifier: MIT
+ *
+ * @details Implements the G0 ADC model: one ADC, CHSELR mask or ordered sequence,
+ *          two sampling times, and the CCRDY channel-configuration handshake.
+ * Usage: enable the regulator, wait tADCVREG_STUP, calibrate, configure while
+ * disabled, enable and poll readiness, then start and read or use DMA.
+ *
+ * Contract:
+ *   - Blocking   : None; the caller owns all polling bounds and timeouts
+ *   - Reentrancy : Not reentrant; the caller serializes access to ADC1
+ *   - ISR-Safe   : Query and flag APIs when ADC1 access is serialized by the caller
+ *   - Prereq     : ADC bus/kernel clocks, analog GPIO, regulator/sensor delays, and any
+ *                  trigger or DMA channel are configured by the caller
+ *
+ * @see Docs/v0.5_ADC_CONTRACT.md
+ * @see Docs/v0.11_TIME_ANALOG_SYSTEM.md
+ */
 #ifndef STM32G0_ADC_H
 #define STM32G0_ADC_H
 #include <stdint.h>
@@ -9,25 +28,6 @@
 extern "C"
 {
 #endif
-
-/* ADC1 of STM32G0B1 (RM0444 Rev 6 section 15; Docs/v0.5_ADC_CONTRACT.md). Written for G0: the
- * G4 ADC model (SQR1..4, injected group, ADC pairs, DEEPPWD, differential inputs) does not apply.
- * G0 model: one ADC, CFGR1/CFGR2 writable only with ADEN = 0, channel selection in CHSELR as a bit
- * mask (fixed order, forward/backward) or as an ordered list of up to 8 channels 0..14, two
- * sampling times (SMP1/SMP2 + SMPSEL), CCRDY handshake after every channel configuration.
- * RCC clock (RCC_PERIPH_ADC, RCC_KERNEL_ADC), analog GPIO mode, the regulator start-up time
- * (tADCVREG_STUP) and sensor start-up times are the caller's duty. AUTOFF / WAIT / LFTRIG: v0.11
- * ADC_LowPowerConfig (call it after ADC_RegularConfig, which writes AUTOFF / WAIT = 0). Not
- * reentrant: serialise calls. No register write on error. Errata ES0548 Rev 4: 2.6.2 / 2.6.4 (CFGR1
- * / CFGR2 written only with ADEN = 0, never with an automatic disable/enable), 2.6.3 (AWD1 single
- * channel in single mode, see ADC_Awd1Config), 2.6.1 / 2.6.5 / 2.6.6 caller notes below.
- * Caller duties (all APIs): RCC bus and kernel clock (RCC_PERIPH_ADC, RCC_KERNEL_ADC); analog
- * GPIO mode on the input pins; the tADCVREG_STUP and sensor start-up waits; bounded polls of the
- * *Ready / *Done / *Stopped / *Disabled queries (no API waits); the trigger source (timer TRGO,
- * EXTI) and the DMA channel when used; serialise calls (not reentrant, ISR included).
- * Usage: ADC_PowerRegulator, wait tADCVREG_STUP, ADC_StartCalibration / ADC_CalibrationDone,
- * configuration with ADEN = 0 (ADC_CommonClockConfig, ADC_RegularConfig, ADC_ChannelConfig,
- * ADC_SamplingConfig), ADC_Enable / ADC_Ready, then ADC_Start and ADC_TryRead (or DMA). */
 
 /* ADC_CFGR2.CKMODE (RM0444 15.12.5): raw G0 codes (they differ from G4). */
 #define ADC_CLOCK_ASYNC 0U     /* ADCCLK from RCC (RCC_KERNEL_ADC), divided by PRESC */
@@ -108,170 +108,326 @@ typedef struct
     uint8_t reserved; /* padding, ignored */
 } ADC_Awd1ConfigTypeDef;
 
-/* ADVREGEN = 1 (RM0444 15.3.2). ADEN/ADSTART: ERR_STATE; ADCAL/ADSTP/ADDIS pending: BUSY.
- * Caller waits tADCVREG_STUP (datasheet) before calibration or ADC_Enable. */
+/**
+ * @brief Enables the ADC voltage regulator by setting CR.ADVREGEN.
+ * @pre The caller enables the ADC bus and kernel clocks.
+ * @note Wait tADCVREG_STUP before calibration or ADC_Enable.
+ * @retval SPL_OK Regulator enabled or already enabled.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE ADC enabled or a conversion is active [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: wait tADCVREG_STUP (datasheet) before ADC_StartCalibration or ADC_Enable. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_PowerRegulator(ADC_TypeDef *adc);
-/* ADVREGEN = 0 (before low-power modes); same state rules. The calibration is kept. */
+/**
+ * @brief Disables the ADC voltage regulator while preserving calibration data.
+ * @retval SPL_OK Regulator disabled or already disabled.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE ADC enabled or a conversion is active [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_PowerRegulatorDisable(ADC_TypeDef *adc);
-/* RM0444 15.3.3 conditions: ADVREGEN = 1, ADEN = 0, AUTOFF = 0, DMAEN = 0 (else ERR_STATE).
- * Clears EOCAL, sets ADCAL. */
+/**
+ * @brief Starts single-ended ADC calibration after clearing ISR.EOCAL.
+ * @pre ADVREGEN is stable; AUTOFF and DMA are disabled.
+ * @note Poll ADC_CalibrationDone with a caller-owned timeout before another ADC command.
+ * @retval SPL_OK Calibration command issued.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE Calibration prerequisites are not met [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: poll ADC_CalibrationDone with a timeout before any other ADC command. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_StartCalibration(ADC_TypeDef *adc);
+/** @brief Reports whether hardware has completed ADC calibration. */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status ADC_CalibrationDone(ADC_TypeDef *adc, uint8_t *done);
-/* CALFACT[6:0]; BUSY while ADCAL = 1. RM0444 15.3.3: the value read is the factor minus one;
- * the caller adds 1 (0x7F at most) and writes it back with ADC_SetCalibrationFactor.
- * ERRATA ES0548 2.6.6 (Rev A): CALFACT 0x00 or 0x7F after calibration with VREF+ < 3 V means
- * an uncompensated offset; the ES workaround (measure VREF+ / VSSA) is the caller's. */
+/**
+ * @brief Reads the seven-bit calibration factor after calibration completes.
+ * @warning ERRATA ES0548 2.6.6: with VREF+ below 3 V, 0x00 or 0x7F requires the
+ *          application correction defined by the errata sheet.
+ * @note RM0444 15.3.3 returns the factor minus one; add one before restoring it.
+ * @retval SPL_OK Factor written to @p factor.
+ * @retval SPL_ERR_PARAM Invalid instance or NULL output [V].
+ * @retval SPL_BUSY Calibration is active [R].
+ */
 /* Caller: add 1 before writing it back (ADC_SetCalibrationFactor); check for 0x00 / 0x7F with
  * VREF+ < 3 V (ES0548 2.6.6). */
 /* Level: PARAM[F] BUSY[r] */
 SPL_Status ADC_GetCalibrationFactor(ADC_TypeDef *adc, uint8_t *factor);
-/* factor 0..127; ADEN = 1, ADSTART = 0, ADCAL = 0 required (RM0444 15.12.15). */
+/**
+ * @brief Writes CALFACT while the ADC is enabled and idle.
+ * @pre Pass ADC_GetCalibrationFactor() plus one, limited to 0..127.
+ * @retval SPL_OK Factor written.
+ * @retval SPL_ERR_PARAM Invalid instance or factor [V].
+ * @retval SPL_ERR_STATE ADC is disabled or converting [V].
+ * @retval SPL_BUSY Calibration or another command is active [R].
+ */
 /* Caller: pass the value read with ADC_GetCalibrationFactor plus 1. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_SetCalibrationFactor(ADC_TypeDef *adc, uint8_t factor);
 
-/* CFGR2.CKMODE + CCR.PRESC; ADC fully disabled required (STATE; pending: BUSY).
- * presc only with ADC_CLOCK_ASYNC, else it must be 0. */
+/**
+ * @brief Configures CFGR2.CKMODE and common CCR.PRESC while ADC1 is disabled.
+ * @pre ADC_CLOCK_SYNC_DIV1 requires APB prescaler 1 and a 50 percent duty system clock.
+ * @note For an asynchronous clock, the caller selects the ADC kernel source in RCC.
+ * @retval SPL_OK Clock fields configured.
+ * @retval SPL_ERR_PARAM Invalid instance, clock mode, or prescaler combination [V].
+ * @retval SPL_ERR_STATE ADC is enabled or converting [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: ADC_CLOCK_SYNC_DIV1 only with APB prescaler 1 and a 50 % duty system clock (not
  * checked); the ASYNC kernel clock source is set in RCC. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_CommonClockConfig(ADC_TypeDef *adc, uint32_t ckmode, uint32_t presc);
-/* Sets exactly VREFEN/TSEN/VBATEN from mask (ADC_INTERNAL_*); ADSTART = 0 required. */
+/**
+ * @brief Sets exactly the requested VREFINT, temperature-sensor, and VBAT channel enables.
+ * @pre Wait the datasheet sensor startup time before conversion.
+ * @note With TSEN or VBATEN clear, channel 12 or 14 reads the corresponding DAC output.
+ * @retval SPL_OK Common channel enables configured.
+ * @retval SPL_ERR_PARAM Invalid instance or mask [V].
+ * @retval SPL_ERR_STATE A conversion is active [V].
+ * @retval SPL_BUSY A stop or calibration command is pending [R].
+ */
 /* Caller: wait the sensor / VREFINT start-up time (datasheet) before converting; with TSEN /
  * VBATEN = 0 channel 12 / 14 reads the DAC outputs. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_InternalChannelsConfig(ADC_TypeDef *adc, uint32_t mask);
 
-/* CFGR1 except sequencer mode, DMA and AWD1 bits (kept); AUTOFF/WAIT written 0.
- * ADEN = 0 required (RM0444 15.12.4, ERRATA ES0548 2.6.2). ERR_STATE when the new resolution
- * makes the enabled oversampling overflow 16 bits (G4 v0.13.5 #19) or breaks the low-bit
- * rule of an enabled analog watchdog threshold (RM0444 Table 77). ERR_PARAM when CONT = 0
- * would create the ES0548 2.6.3 case (see ADC_Awd1Config). */
+/**
+ * @brief Configures regular conversion fields while preserving sequencer, DMA, and AWD1 fields.
+ * @pre The caller configures the selected hardware trigger source.
+ * @warning ERRATA ES0548 2.6.2/2.6.3: ADC1 must be disabled and an unsafe AWD1
+ *          single-channel sequence is rejected.
+ * @note AUTOFF and WAIT are cleared; call ADC_LowPowerConfig afterwards when required.
+ * @retval SPL_OK Regular conversion configured.
+ * @retval SPL_ERR_PARAM Invalid fields or unsafe AWD1 sequence [V].
+ * @retval SPL_ERR_STATE ADC active, oversampling overflow, or incompatible thresholds [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: call ADC_LowPowerConfig afterwards if AUTOFF / WAIT are used (written 0 here); the
  * hardware trigger selected by ext_sel is configured by the caller. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_RegularConfig(ADC_TypeDef *adc, const ADC_RegularConfigTypeDef *config);
-/* Channel selection with the CCRDY handshake (RM0444 15.3.8). ADSTART = 0 required.
- *  - A previous configuration not yet applied (CCRDY = 0 after a write): BUSY.
- *  - Sequencer mode change (CHSELRMOD/SCANDIR): needs ADEN = 0 (STATE); writes CFGR1 only and
- *    returns SPL_WOULD_BLOCK: wait for ADC_ChannelConfigReady, then call again with the same
- *    configuration to write CHSELR.
- *  - Otherwise clears CCRDY and writes CHSELR (OK); wait for ADC_ChannelConfigReady before
- *    ADC_Start or the next configuration (ADSTART is ignored by hardware until then).
- * ERR_PARAM for the ES0548 2.6.3 case with the current CONT/AWD1 setting. */
+/**
+ * @brief Applies channel order through the RM0444 15.3.8 CCRDY handshake.
+ * @pre No regular conversion is active.
+ * @warning ERRATA ES0548 2.6.3: an unsafe AWD1 single-channel sequence is rejected.
+ * @note On SPL_WOULD_BLOCK, poll ADC_ChannelConfigReady and call again with the same
+ *       configuration; after SPL_OK, poll readiness before ADC_Start.
+ * @retval SPL_OK CHSELR written.
+ * @retval SPL_ERR_PARAM Invalid sequence or unsafe watchdog combination [V].
+ * @retval SPL_ERR_STATE A mode change requires ADC1 disabled [V].
+ * @retval SPL_BUSY A previous channel write or command is pending [R].
+ * @retval SPL_WOULD_BLOCK Sequencer mode was written; CHSELR requires a second call [R].
+ */
 /* Caller: on SPL_WOULD_BLOCK wait for ADC_ChannelConfigReady and call again with the same
  * configuration; after OK wait for ADC_ChannelConfigReady before ADC_Start. */
 /* Level: PARAM[F] STATE[F] BUSY[r] WOULD_BLOCK[r] */
 SPL_Status ADC_ChannelConfig(ADC_TypeDef *adc, const ADC_ChannelConfigTypeDef *config);
+/** @brief Reports the hardware CCRDY state after channel configuration. */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status ADC_ChannelConfigReady(ADC_TypeDef *adc, uint8_t *ready);
-/* One channel 0..18, forward mask mode: CFGR1 to 12 bit, right, single, software trigger,
- * no DMA (AWD1 bits kept), SMP1 = sample_code for every channel, CHSELR = channel. ADEN = 0
- * required; ordered/backward mode set: ERR_STATE (use ADC_ChannelConfig). CCRDY as above. */
+/**
+ * @brief Configures one software-triggered channel in 12-bit forward-mask mode.
+ * @pre ADC1 is disabled and not in ordered or backward sequencer mode.
+ * @note Poll ADC_ChannelConfigReady before ADC_Start.
+ * @retval SPL_OK CFGR1, SMPR, and CHSELR written.
+ * @retval SPL_ERR_PARAM Invalid instance, channel, or sample code [V].
+ * @retval SPL_ERR_STATE ADC active or incompatible sequencer mode [V].
+ * @retval SPL_BUSY A command or prior channel configuration is pending [R].
+ */
 /* Caller: wait for ADC_ChannelConfigReady before ADC_Start. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_RegularSingleInit(ADC_TypeDef *adc, uint8_t channel, uint8_t sample_code);
-/* SMP1/SMP2 codes 0..7 = 1.5, 3.5, 7.5, 12.5, 19.5, 39.5, 79.5, 160.5 ADC cycles;
- * smp2_channels: channels using SMP2 (SMPSEL), others SMP1. ADSTART = 0 required.
- * ERRATA ES0548 2.6.5: 1.5 / 3.5 cycles take one cycle more on the first conversion. */
+/**
+ * @brief Configures SMP1, SMP2, and the per-channel SMPSEL assignment.
+ * @pre No conversion is active.
+ * @warning ERRATA ES0548 2.6.5: 1.5- and 3.5-cycle settings take one extra cycle
+ *          on the first conversion.
+ * @note Sample codes 0..7 select 1.5, 3.5, 7.5, 12.5, 19.5, 39.5, 79.5, or 160.5 cycles.
+ * @retval SPL_OK Sampling fields written.
+ * @retval SPL_ERR_PARAM Invalid instance, sample code, or channel mask [V].
+ * @retval SPL_ERR_STATE A conversion is active [V].
+ * @retval SPL_BUSY A stop or calibration command is pending [R].
+ */
 /* Caller: 1.5 / 3.5 cycles take one cycle more on the first conversion (ES0548 2.6.5). */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_SamplingConfig(ADC_TypeDef *adc, uint8_t smp1, uint8_t smp2, uint32_t smp2_channels);
 
-/* ADVREGEN = 0 or ADCAL = 1: ERR_STATE; pending ADDIS/ADSTP: BUSY; already enabled: OK without
- * write. Clears ADRDY, sets ADEN; poll ADC_Ready with a timeout. v0.11: AUTOFF = 1 -> ADEN only
- * (ADRDY never sets, RM0444 15.6.2); ADC_Ready then reports ADEN and ADC_Start does not need ADRDY.
+/**
+ * @brief Enables ADC1 without waiting for ADRDY.
+ * @pre The regulator is stable and calibration is inactive.
+ * @note Poll ADC_Ready with a caller-owned timeout; with AUTOFF, readiness follows ADEN.
+ * @retval SPL_OK Enable issued or ADC1 already enabled.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE Regulator off or calibration active [V].
+ * @retval SPL_BUSY Disable or stop command pending [R].
  */
 /* Caller: poll ADC_Ready with a timeout before ADC_Start. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_Enable(ADC_TypeDef *adc);
+/** @brief Reports ADC readiness, using ADEN when AUTOFF is active and ADRDY otherwise. */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status ADC_Ready(ADC_TypeDef *adc, uint8_t *ready);
-/* Pending ADDIS/ADSTP: BUSY. Not ready: ERR_STATE. ADSTART = 1: BUSY in single mode with
- * software trigger, ERR_STATE with CONT = 1 or EXTEN != 0 (ADC_StopRegular first). OVR set:
- * ERR_HW. No channel selected: ERR_STATE; channel configuration not applied (CCRDY = 0):
- * BUSY. Clears EOC/EOS, sets ADSTART. */
+/**
+ * @brief Clears stale completion flags and starts the configured regular conversion.
+ * @pre ADC1 is ready, a channel is applied, and external trigger ownership is resolved.
+ * @warning Read each result before the next conversion; after SPL_ERR_HW clear OVR with
+ *          ADC_ClearErrors.
+ * @retval SPL_OK ADSTART command issued.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE ADC not ready, no channel, or incompatible active mode [V].
+ * @retval SPL_ERR_HW OVR is set [R].
+ * @retval SPL_BUSY A command, channel handshake, or single conversion is active [R].
+ */
 /* Caller: read every result in time (ADC_TryRead or DMA) to avoid OVR; after SPL_ERR_HW clear
  * OVR with ADC_ClearErrors. */
 /* Level: PARAM[F] STATE[F] HW[r] BUSY[r] */
 SPL_Status ADC_Start(ADC_TypeDef *adc);
-/* OVR: ERR_HW. EOC = 0: disabled -> ERR_STATE; ADSTART = 1 -> WOULD_BLOCK; enabled and
- * ADSTART = 0 -> ERR_STATE. ERRATA ES0548 2.6.1: read DR within one conversion time, or a
- * coincident EOC clear can hide an overrun. */
+/**
+ * @brief Reads DR when EOC is set and otherwise returns without waiting.
+ * @warning ERRATA ES0548 2.6.1: read within one conversion time; clearing EOC at
+ *          conversion completion can hide an overrun.
+ * @retval SPL_OK Conversion value written to @p value.
+ * @retval SPL_ERR_PARAM Invalid instance or NULL output [V].
+ * @retval SPL_ERR_STATE ADC disabled or no conversion can produce data [V].
+ * @retval SPL_ERR_HW OVR is set; clear it with ADC_ClearErrors [R].
+ * @retval SPL_WOULD_BLOCK Conversion is still active and EOC is clear [R].
+ */
 /* Caller: read DR within one conversion time (ES0548 2.6.1); after SPL_ERR_HW clear OVR with
  * ADC_ClearErrors. */
 /* Level: PARAM[F] STATE[F] HW[r] WOULD_BLOCK[r] */
 SPL_Status ADC_TryRead(ADC_TypeDef *adc, uint16_t *value);
-/* Clears OVR (W1C). */
+/** @brief Clears the ADC overrun flag with a direct W1C write. */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status ADC_ClearErrors(ADC_TypeDef *adc);
-/* DMAEN/DMACFG are CFGR1 bits: ADEN = 0 required on G0 (G4: ADSTART = 0). */
+/**
+ * @brief Enables one-shot or circular ADC DMA requests in CFGR1.
+ * @pre Configure the DMAMUX/DMA channel and keep its buffer valid until conversions stop.
+ * @note ADC1 must be disabled on STM32G0 before DMAEN or DMACFG changes.
+ * @retval SPL_OK DMA request mode configured.
+ * @retval SPL_ERR_PARAM Invalid instance or circular value [V].
+ * @retval SPL_ERR_STATE ADC enabled or converting [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: configure and enable the DMA channel (DMAMUX ADC request) before ADC_Start; keep the
  * buffer valid until conversions are stopped and the DMA channel is disabled. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_EnableDma(ADC_TypeDef *adc, uint8_t circular);
+/**
+ * @brief Clears ADC DMAEN without stopping the external DMA channel.
+ * @pre Stop the DMA channel separately after ADC conversions are stopped.
+ * @retval SPL_OK ADC DMA requests disabled.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE ADC enabled or converting [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: this only clears DMAEN: stop the DMA channel separately. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_DisableDma(ADC_TypeDef *adc);
 
-/* CFGR2 (CKMODE, LFTRIG kept); ADEN = 0 required (ERRATA ES0548 2.6.4). PARAM when enabled
- * and (resolution bits + ratio + 1 - shift) > 16 (RM0444 15.8: wider results truncated). */
+/**
+ * @brief Configures regular oversampling while preserving CKMODE and LFTRIG.
+ * @warning ERRATA ES0548 2.6.4: CFGR2 is written only while ADC1 is disabled.
+ * @note Configurations whose result exceeds 16 bits are rejected.
+ * @retval SPL_OK Oversampling configured.
+ * @retval SPL_ERR_PARAM Invalid fields or result width [V].
+ * @retval SPL_ERR_STATE ADC enabled or converting [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_OversamplingConfig(ADC_TypeDef *adc, const ADC_OversamplingTypeDef *config);
-/* AWD1TR + CFGR1 AWD1 bits; ADEN = 0 required. Thresholds: low bits 0 for RES < 12 bit unless
- * oversampling is on (RM0444 Table 77, 15.8.2), else PARAM.
- * ERRATA ES0548 2.6.3: CONT = 0, sequence of more than one channel, AWD1SGL = 1 and the
- * guarded channel not converted first -> PARAM (the out-of-window value would be missed). */
+/**
+ * @brief Configures AWD1 thresholds, enable mode, and optional single-channel selection.
+ * @warning ERRATA ES0548 2.6.3: single conversion of a non-first monitored
+ *          channel in a multi-channel sequence is rejected.
+ * @note Threshold low bits must match the active resolution unless oversampling is enabled.
+ * @retval SPL_OK AWD1 configured.
+ * @retval SPL_ERR_PARAM Invalid fields, thresholds, or errata-sensitive sequence [V].
+ * @retval SPL_ERR_STATE ADC enabled or converting [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_Awd1Config(ADC_TypeDef *adc, const ADC_Awd1ConfigTypeDef *config);
-/* Analog watchdog 2 or 3 (index 2/3): AWDxTR and AWDxCR (channel mask, 0 = off). ADEN = 0
- * required for AWDxCR (RM0444 15.12.13); same threshold rules as AWD1. */
+/**
+ * @brief Configures analog watchdog 2 or 3 thresholds and channel mask.
+ * @pre ADC1 is disabled; a zero channel mask disables the selected watchdog.
+ * @note Threshold low bits follow RM0444 Table 77 unless oversampling is enabled.
+ * @retval SPL_OK Selected watchdog configured.
+ * @retval SPL_ERR_PARAM Invalid index, threshold, or channel mask [V].
+ * @retval SPL_ERR_STATE ADC enabled or converting [V].
+ * @retval SPL_BUSY A hardware command is pending [R].
+ */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_AwdConfig(ADC_TypeDef *adc, uint8_t index, uint16_t low, uint16_t high,
                          uint32_t channels);
 
-/* Raw ADC_ISR (no side effect). */
+/** @brief Reads the raw ADC_ISR image without clearing flags. */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status ADC_GetFlags(ADC_TypeDef *adc, uint32_t *flags);
-/* W1C write of a non-empty subset of ADC_FLAGS_CLEARABLE. */
+/**
+ * @brief Clears a non-empty subset of ADC_FLAGS_CLEARABLE with one W1C store.
+ * @warning ERRATA ES0548 2.6.1: read DR instead of clearing EOC while conversions run;
+ *          a coincident EOC clear can hide an overrun.
+ * @retval SPL_OK Requested flags cleared.
+ * @retval SPL_ERR_PARAM Invalid instance, zero mask, or unsupported flag bit [V].
+ */
 /* Caller: an EOC clear coinciding with a new conversion can hide an overrun (ES0548 2.6.1):
  * read DR rather than clearing EOC. */
 /* Level: PARAM[F] */
 SPL_Status ADC_ClearFlags(ADC_TypeDef *adc, uint32_t flags);
 
-/* Non-blocking ADSTP; OK without write if nothing runs or ADSTP is pending. */
+/**
+ * @brief Issues ADSTP when a regular conversion is active; never waits.
+ * @note Poll ADC_RegularStopped with a caller-owned timeout, then disable DMA if used.
+ * @retval SPL_OK Stop issued, already pending, or no conversion active.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE ADDIS is active [V].
+ */
 /* Caller: poll ADC_RegularStopped with a timeout; disable the DMA channel afterwards if DMA is
  * used. */
 /* Level: PARAM[F] STATE[F] */
 SPL_Status ADC_StopRegular(ADC_TypeDef *adc);
+/** @brief Reports whether ADSTART and ADSTP are both clear. */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status ADC_RegularStopped(ADC_TypeDef *adc, uint8_t *stopped);
-/* Non-blocking ADDIS; conversions must be stopped first (STATE). */
+/**
+ * @brief Issues ADDIS after regular conversion has stopped; never waits.
+ * @pre Call ADC_StopRegular and confirm ADC_RegularStopped first.
+ * @note Poll ADC_Disabled with a caller-owned timeout.
+ * @retval SPL_OK Disable issued or ADC1 already disabled.
+ * @retval SPL_ERR_PARAM Invalid ADC instance [V].
+ * @retval SPL_ERR_STATE A conversion is active [V].
+ * @retval SPL_BUSY Another hardware command is pending [R].
+ */
 /* Caller: ADC_StopRegular and ADC_RegularStopped first; then poll ADC_Disabled with a timeout. */
 /* Level: PARAM[F] STATE[F] BUSY[r] */
 SPL_Status ADC_Disable(ADC_TypeDef *adc);
+/** @brief Reports whether ADEN and ADDIS are both clear. */
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status ADC_Disabled(ADC_TypeDef *adc, uint8_t *disabled);
 
-/* v0.11: CFGR1.AUTOFF (auto-off: power-on per conversion, ADRDY never set), CFGR1.WAIT (next
- * conversion waits for the DR read), CFGR2.LFTRIG (low-frequency trigger mode). ADEN = 1 -> STATE.
+/**
+ * @brief Configures AUTOFF, WAIT, and LFTRIG while ADC1 is disabled.
+ * @pre Call after ADC_RegularConfig, which clears AUTOFF and WAIT.
+ * @note With WAIT enabled, the next conversion starts only after DR is read.
+ * @retval SPL_OK Low-power fields configured.
+ * @retval SPL_ERR_PARAM Invalid instance or boolean field [V].
+ * @retval SPL_ERR_STATE ADC1 is enabled [V].
  */
 /* Caller: call it after ADC_RegularConfig (which writes AUTOFF / WAIT = 0); with WAIT = 1 the
  * next conversion starts only after DR is read. */

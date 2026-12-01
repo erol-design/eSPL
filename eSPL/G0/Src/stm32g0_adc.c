@@ -1,11 +1,31 @@
-/* SPDX-License-Identifier: MIT */
-/* ADC driver for STM32G0B1 (RM0444 Rev 6 section 15, ES0548 Rev 4 section 2.6); public contract:
- * Inc/stm32g0_adc.h. Written for G0; the G4 v0.13.5 ADC driver gave the API names, the state rules
- * for the shared commands (ADEN/ADSTART/ADSTP/ADDIS) and the oversampling overflow rule (#19). */
+/**
+ * @file    stm32g0_adc.c
+ * @brief   Register-level ADC1 driver implementation for STM32G0.
+ * @license SPDX-License-Identifier: MIT
+ *
+ * Spec      : Docs/v0.5_ADC_CONTRACT.md; Docs/v0.11_TIME_ANALOG_SYSTEM.md
+ * Reference : RM0444 Rev 6, section 15
+ * Errata    : ES0548 Rev 4, section 2.6
+ *
+ * Implementation Contract:
+ *   - State        : Stateless; all persistent state is held in ADC registers
+ *   - Blocking     : None; readiness and command completion are caller-polled
+ *   - Critical Sec : None; the caller serializes all access to ADC1
+ *   - Write Safety : Validate-before-write in FULL; result checks remain at every level
+ *
+ * Check Classes (METHOD 1.11):
+ *   - [V] SPL_REQUIRE (FULL only) : Arguments, static state, ranges, and field combinations
+ *   - [R] Plain return (all levels): Pending commands, readiness, overrun, and would-block state
+ */
+/* Written for G0; the G4 v0.13.5 ADC driver gave the API names, the state rules for the shared
+ * commands (ADEN/ADSTART/ADSTP/ADDIS) and the oversampling overflow rule (#19). Public contract:
+ * Inc/stm32g0_adc.h. */
 /* Library unit: this unit also emits the spl_check.h mismatch-guard reference; the only unit
  * that does not is stm32g0_check.c (SPL_CHECK_LEVEL_DEFINER). BULGU-02, CHECK_LEVEL.md 3.2. */
 #define SPL_LIBRARY_BUILD 1
 #include "stm32g0_adc.h"
+
+/* Private constants */
 
 /* ADC_CR command bits are "rs": writing 0 has no effect, writing 1 issues the command. Every CR
  * write keeps ADVREGEN and issues exactly one command. */
@@ -19,6 +39,8 @@
 /* Check level (A4 wave 5, Docs/CHECK_LEVEL.md 5.4 ADC table): SPL_REQUIRE = checked at FULL only
  * (not compiled at FAST). Pending command / CCRDY (BUSY), OVR and WOULD_BLOCK are result: at every
  * level. Helpers used only in checks are static inline (pure, Tools/pure_checks.txt). */
+
+/* Private helpers */
 
 static inline uint8_t Adc_Valid(const ADC_TypeDef *adc)
 {
@@ -178,6 +200,8 @@ static uint32_t Adc_ChannelConfigPending(const ADC_TypeDef *adc)
     }
     return ((adc->CHSELR != 0U) || ((adc->CFGR1 & ADC_SEQ_BITS) != 0U)) ? 1U : 0U;
 }
+
+/* Public API */
 
 SPL_Status ADC_PowerRegulator(ADC_TypeDef *adc)
 {
