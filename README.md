@@ -163,13 +163,14 @@ Actual timing and memory characteristics depend on the target MCU, compiler, bui
 
 ## Supported Platforms
 
-eSPL is initially focused on STMicroelectronics STM32 microcontrollers.
+eSPL is initially focused on STMicroelectronics STM32 microcontrollers; the Nuvoton M467 is supported through a patched vendor BSP.
 
 | MCU Family | Status |
 |---|---|
 | STM32G0 | Reference implementation (v0.20.0-dev); development paused, hardware test pending |
 | STM32G4 | Release candidate (v0.18.0); FULL/FAST host-verified, selected tests hardware-verified on NUCLEO-G431RB and NUCLEO-G474RE |
 | STM32H7 | Development snapshot (v0.4.0-dev); STM32H743 / H753, FULL/FAST host-verified, most modules exercised on NUCLEO-H753ZI |
+| Nuvoton M467 | Development snapshot; patched Nuvoton M460 BSP plus eSPL Ethernet and SD card drivers, partly hardware-verified on NuMaker-M467HJ |
 | Other MCU families | Future development |
 
 Support is defined at the MCU, peripheral, and feature level. A family name does not imply that every device or peripheral feature has been implemented or verified.
@@ -226,6 +227,7 @@ Test coverage, known limitations, supported silicon revisions, and verification 
 | `eSPL/G0` | STM32G0 drivers (`Inc`, `Src`, `Private`), CMSIS, CMake integration, start project, API reference, README, release notes |
 | `eSPL/G4` | STM32G4 drivers (`Inc`, `Src`, `Private`), CMSIS, example, README, release notes |
 | `eSPL/H7` | STM32H7 drivers (`Inc`, `Src`, `Private`), CMSIS, README, release notes |
+| `eSPL/M467` | Nuvoton M467: patched Nuvoton BSP, Ethernet and SD card drivers, start project, README, release notes |
 
 Each family README explains how to add the library to a project. Verification tooling, test suites and design documents are not part of the published package. ST reference manuals and errata sheets are cited by document number and are not redistributed.
 
@@ -296,7 +298,7 @@ Security-relevant problems (for example a bypass of a flash protection or key-ha
 
 ## License
 
-eSPL is released under the MIT License (`LICENSE`). Third-party components keep their own licenses: CMSIS Core (Arm) and CMSIS Device (ST) under each family's `CMSIS/` folder are Apache-2.0 (see `eSPL/G0/THIRD_PARTY_NOTICES.md`).
+eSPL is released under the MIT License (`LICENSE`). Third-party components keep their own licenses: CMSIS Core (Arm) and CMSIS Device (ST) under each family's `CMSIS/` folder are Apache-2.0 (see `eSPL/G0/THIRD_PARTY_NOTICES.md`); the Nuvoton BSP under `eSPL/M467/BSP` is third-party code, mainly Apache-2.0 (see `eSPL/M467/THIRD_PARTY_NOTICES.md`).
 
 ---
 
