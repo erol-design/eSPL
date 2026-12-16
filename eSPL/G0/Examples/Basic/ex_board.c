@@ -33,7 +33,10 @@ void Ex_DelayMs(uint32_t ms)
 {
     uint32_t start = g_ex_tick_ms;
 
-    while (Ex_Expired(start, ms) == 0U)
+    /* The first tick can come right after the start (a partial period): wait for ms + 1 ticks,
+     * so that at least ms full milliseconds pass. Callers use it as a minimum start-up wait
+     * (ADC regulator, DAC, COMP, ...); a shorter wait than asked would be a silent fault. */
+    while (Ex_Expired(start, ms + 1U) == 0U)
     {
     }
 }

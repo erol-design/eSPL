@@ -2,7 +2,8 @@
 
 The eSPL STM32G4 driver code (`Inc/`, `Src/`, `Private/`, `Tests/`, `Tools/`, `Examples/`, `Docs/`)
 is licensed under the MIT License (`LICENSE`). The folders below are third-party code, shipped
-unmodified, under their own licenses; the MIT License does not apply to them.
+under their own licenses; the MIT License does not apply to them. They are unmodified except for
+the startup vector table fixes listed in `CMSIS/Device/SOURCE.md`.
 
 | Folder | Component | Copyright | License | License text |
 |---|---|---|---|---|

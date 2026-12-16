@@ -136,7 +136,7 @@ __vector_table
         DCD     0                                 ; Reserved
         DCD     0                                 ; Reserved
         DCD     COMP1_2_3_IRQHandler              ; COMP1, COMP2 and COMP3
-        DCD     0                                 ; Reserved
+        DCD     COMP4_IRQHandler                  ; COMP4
         DCD     0                                 ; Reserved
         DCD     0                                 ; Reserved
         DCD     0                                 ; Reserved
@@ -491,6 +491,11 @@ DMA2_Channel5_IRQHandler
         SECTION .text:CODE:NOROOT:REORDER(1)
 COMP1_2_3_IRQHandler
         B COMP1_2_3_IRQHandler
+
+        PUBWEAK COMP4_IRQHandler
+        SECTION .text:CODE:NOROOT:REORDER(1)
+COMP4_IRQHandler
+        B COMP4_IRQHandler
 
         PUBWEAK CRS_IRQHandler
         SECTION .text:CODE:NOROOT:REORDER(1)

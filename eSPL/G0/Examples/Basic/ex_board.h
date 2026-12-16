@@ -83,6 +83,7 @@ void Ex_CheckLine(SPL_Status status, uint32_t line);
 uint32_t Ex_Millis(void);
 /* 1 when ms milliseconds have passed since start (wrap-around safe). */
 uint8_t Ex_Expired(uint32_t start, uint32_t ms);
+/* Waits at least ms milliseconds (at most ms + 1). */
 void Ex_DelayMs(uint32_t ms);
 
 void Ex_Led(uint8_t on);

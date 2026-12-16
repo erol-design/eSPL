@@ -274,27 +274,37 @@ SPL_Status ETH_Stop(ETH_Handle *h)
     }
     /* MAC off, drain the Rx FIFO, Rx DMA off */
     ETH->MACCR &= ~(ETH_MACCR_TE | ETH_MACCR_RE);
-    budget = h->poll_budget;
-    while (((ETH->MTLRQDR & (ETH_MTLRQDR_PRXQ_Msk | ETH_MTLRQDR_RXQSTS_Msk)) != 0U))
+    /* After a timeout no further wait is spent on the result: it is TIMEOUT and the Tx flush is skipped anyway. With the PHY
+     * clock gone (cable pulled) a frame left in the Tx queue never leaves and a partial Rx frame never drains, so each
+     * further wait would only spend another poll_budget (board 2026-12-01, cable pull under Tx load: Tx idle wait 202 ms +
+     * flush precondition 161.6 ms = 363.6 ms; now one wait). */
+    if (st == SPL_OK)
     {
-        if (budget == 0U)
+        budget = h->poll_budget;
+        while (((ETH->MTLRQDR & (ETH_MTLRQDR_PRXQ_Msk | ETH_MTLRQDR_RXQSTS_Msk)) != 0U))
         {
-            st = SPL_ERR_TIMEOUT;
-            break;
+            if (budget == 0U)
+            {
+                st = SPL_ERR_TIMEOUT;
+                break;
+            }
+            budget--;
         }
-        budget--;
     }
     ETH->DMACRCR &= ~ETH_DMACRCR_SR;
     /* flush the Tx queue (errata 2.26.1 / 2.26.5: only with the Tx DMA stopped, MTLTQDR and MACDR all zero) */
-    budget = h->poll_budget;
-    while ((ETH->MTLTQDR != 0U) || (ETH->MACDR != 0U))
+    if (st == SPL_OK)
     {
-        if (budget == 0U)
+        budget = h->poll_budget;
+        while ((ETH->MTLTQDR != 0U) || (ETH->MACDR != 0U))
         {
-            st = SPL_ERR_TIMEOUT;
-            break;
+            if (budget == 0U)
+            {
+                st = SPL_ERR_TIMEOUT;
+                break;
+            }
+            budget--;
         }
-        budget--;
     }
     if (st == SPL_OK)
     {
@@ -312,12 +322,17 @@ SPL_Status ETH_Stop(ETH_Handle *h)
     }
     h->running = 0U;
     /* The DMA list registers and descriptors may only be written with both DMA processes stopped (RM0433 58.9). After the
-     * Rx stop wait below, a DMA that is still not stopped is never written to: the handle is invalidated like ETH_Abort and
-     * the caller must run ETH_Init (software reset) again; the rings are left untouched. */
-    budget = h->poll_budget;
-    while (((ETH->DMADSR & ETH_DMADSR_RPS_Msk) != 0U) && (budget != 0U))
+     * Rx stop wait below, a DMA that is still not stopped is never written to: rings_stale, ETH_Start refused until ETH_Init
+     * (software reset); the rings are left untouched. The Rx stop is waited for only with the Tx DMA stopped / suspended:
+     * otherwise the result is TIMEOUT + rings_stale whatever the Rx DMA does. */
+    tps_end = (ETH->DMADSR & ETH_DMADSR_TPS_Msk) >> ETH_DMADSR_TPS_Pos;
+    if ((tps_end == ETH_TPS_STOPPED) || (tps_end == ETH_TPS_SUSPENDED))
     {
-        budget--;
+        budget = h->poll_budget;
+        while (((ETH->DMADSR & ETH_DMADSR_RPS_Msk) != 0U) && (budget != 0U))
+        {
+            budget--;
+        }
     }
     tps_end = (ETH->DMADSR & ETH_DMADSR_TPS_Msk) >> ETH_DMADSR_TPS_Pos;
     if (((ETH->DMADSR & ETH_DMADSR_RPS_Msk) != 0U) || ((tps_end != ETH_TPS_STOPPED) && (tps_end != ETH_TPS_SUSPENDED)))

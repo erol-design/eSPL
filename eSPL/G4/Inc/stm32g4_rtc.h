@@ -357,7 +357,8 @@ extern "C"
     SPL_Status TAMP_InputConfig(uint8_t input, const TAMP_InputTypeDef *cfg);
     /* FLTCR: frequency 0..7, filter 0..3, precharge 0..3, pull-up disable. An external input
      * enabled -> STATE (FLTCR is shared by all inputs).
-     * Caller: none beyond the file-header duties. */
+     * Caller: TAMP is in the backup domain and keeps TAMPxE across a system reset: after a reset
+     * disable every external input (TAMP_InputConfig, enable = 0) before calling this. */
     /* Level: PARAM[F] STATE[F,r] */
     SPL_Status TAMP_FilterConfig(uint8_t frequency, uint8_t filter, uint8_t precharge,
                                  uint8_t pullup_disable);

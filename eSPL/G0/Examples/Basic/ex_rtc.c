@@ -57,7 +57,9 @@ int main(void)
     EX_CHECK(RCC_EnablePeriphClock(RCC_PERIPH_RTCAPB));
     EX_CHECK(PWR_SetBackupAccess(1U)); /* DBP = 1: backup domain writable */
 
-    EX_CHECK(RTC_LSEStart(LSE_DRIVE, 0U)); /* OK also when the LSE already runs (reset) */
+    /* OK also when the LSE already runs (reset); BUSY while LSERDY still falls after an earlier
+     * LSEON = 0 (header: BUSY[r]), so retry with a bound. */
+    EX_WAIT(RTC_LSEStart(LSE_DRIVE, 0U), 10U);
     EX_WAIT_FLAG(RTC_LSEReady(&ready), ready, 3000U); /* crystal start-up can take ~2 s */
     EX_WAIT(RTC_ClockConfig(RTC_CLOCK_LSE), 10U);     /* RTCSEL = LSE, RTCEN = 1 */
 

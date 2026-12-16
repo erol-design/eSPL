@@ -38,6 +38,7 @@ int main(void)
     EX_CHECK(EXTI_ClearPending(BUTTON_LINE));
     EX_CHECK(EXTI_LineConfig(BUTTON_LINE, EXTI_TRIGGER_FALLING, EXTI_MODE_INTERRUPT));
     EX_CHECK(NVIC_SetIrqPriority(EXTI4_15_IRQn, 2U));
+    EX_CHECK(NVIC_ClearPending(EXTI4_15_IRQn)); /* NVIC_Enable caller duty */
     EX_CHECK(NVIC_Enable(EXTI4_15_IRQn));
 
     for (;;)

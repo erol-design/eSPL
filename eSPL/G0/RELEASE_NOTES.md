@@ -1,5 +1,15 @@
 # eSPL STM32G0 release notes
 
+## v0.20.0-dev (2026-12-17 update)
+
+- Fix: the RTC alarm and wake-up flag clear functions read the status register back, so the clear
+  reaches the peripheral before the function returns.
+- LPTIM header: the recommended sequence with interrupts was wrong (it ended in `SPL_ERR_STATE`);
+  polling and interrupt sequences are now described separately. No code change.
+- TAMP and USART caller notes corrected; `Docs/API.md` regenerated.
+- `Examples/Basic`: `Ex_DelayMs` waits at least the requested time, pending interrupts are cleared
+  before they are enabled, and the LSE start is retried while the oscillator is still stopping.
+
 ## v0.20.0-dev (2026-12-01 update)
 
 - Documentation only, no code change: ADC header and source comments in Doxygen form (`@brief`,

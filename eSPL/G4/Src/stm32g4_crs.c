@@ -140,6 +140,7 @@ SPL_Status CRS_Enable(void)
 
 SPL_Status CRS_Disable(void)
 {
+    /* RMW-OK: CRS_CR_KEEP excludes the SWSYNC trigger, so it is never written back. */
     CRS->CR = CRS->CR & (CRS_CR_KEEP & ~CRS_CR_CEN);
     return SPL_OK;
 }

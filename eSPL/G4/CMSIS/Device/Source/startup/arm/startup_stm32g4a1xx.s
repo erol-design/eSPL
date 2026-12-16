@@ -160,10 +160,10 @@ __Vectors       DCD     __initial_sp               ; Top of Stack
                 DCD     TIM20_TRG_COM_IRQHandler          ; TIM20 Trigger, Commutation, Direction change and Index
                 DCD     TIM20_CC_IRQHandler               ; TIM20 Capture Compare
                 DCD     FPU_IRQHandler                    ; FPU
-                DCD     AES_IRQn                          ; AES global interrupt
                 DCD     0                                 ; Reserved
                 DCD     0                                 ; Reserved
                 DCD     0                                 ; Reserved
+                DCD     AES_IRQHandler                    ; AES
                 DCD     FDCAN2_IT0_IRQHandler             ; FDCAN2 interrupt line 0
                 DCD     FDCAN2_IT1_IRQHandler             ; FDCAN2 interrupt line 1
                 DCD     0                                 ; Reserved
@@ -314,7 +314,7 @@ Default_Handler PROC
         EXPORT     TIM20_TRG_COM_IRQHandler          [WEAK]
         EXPORT     TIM20_CC_IRQHandler               [WEAK]
         EXPORT     FPU_IRQHandler                    [WEAK]
-        EXPORT     AES_IRQn                          [WEAK]
+        EXPORT     AES_IRQHandler                    [WEAK]
         EXPORT     FDCAN2_IT0_IRQHandler             [WEAK]
         EXPORT     FDCAN2_IT1_IRQHandler             [WEAK]
         EXPORT     RNG_IRQHandler                    [WEAK]
@@ -399,7 +399,7 @@ TIM20_UP_IRQHandler
 TIM20_TRG_COM_IRQHandler
 TIM20_CC_IRQHandler
 FPU_IRQHandler
-AES_IRQn
+AES_IRQHandler
 FDCAN2_IT0_IRQHandler
 FDCAN2_IT1_IRQHandler
 RNG_IRQHandler

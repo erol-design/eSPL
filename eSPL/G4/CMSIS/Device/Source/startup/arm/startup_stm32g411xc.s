@@ -143,7 +143,7 @@ __Vectors       DCD     __initial_sp               ; Top of Stack
                 DCD     0                                 ; Reserved
                 DCD     0                                 ; Reserved
                 DCD     COMP1_2_3_IRQHandler              ; COMP1, COMP2 and COMP3
-                DCD     0                                 ; Reserved
+                DCD     COMP4_IRQHandler                  ; COMP4
                 DCD     0                                 ; Reserved
                 DCD     0                                 ; Reserved
                 DCD     0                                 ; Reserved
@@ -299,6 +299,7 @@ Default_Handler PROC
         EXPORT     DMA2_Channel4_IRQHandler          [WEAK]
         EXPORT     DMA2_Channel5_IRQHandler          [WEAK]
         EXPORT     COMP1_2_3_IRQHandler              [WEAK]
+        EXPORT     COMP4_IRQHandler                  [WEAK]
         EXPORT     CRS_IRQHandler                    [WEAK]
         EXPORT     TIM20_BRK_IRQHandler              [WEAK]
         EXPORT     TIM20_UP_IRQHandler               [WEAK]
@@ -369,6 +370,7 @@ DMA2_Channel3_IRQHandler
 DMA2_Channel4_IRQHandler
 DMA2_Channel5_IRQHandler
 COMP1_2_3_IRQHandler
+COMP4_IRQHandler
 CRS_IRQHandler
 TIM20_BRK_IRQHandler
 TIM20_UP_IRQHandler

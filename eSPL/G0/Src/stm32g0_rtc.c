@@ -602,6 +602,8 @@ static SPL_Status Rtc_AlarmClearFlag(uint32_t b)
     SPL_REQUIRE(Rtc_DbpSet() != 0U, SPL_ERR_STATE); /* DBP = 0, write lost */
     /* RTC_SCR is write-1-to-clear (RM0444 30.6.20). */
     RTC->SCR = r.clear;
+    /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
+    (void)RTC->SR;
     return SPL_OK;
 }
 
@@ -736,6 +738,8 @@ SPL_Status RTC_WakeupClearFlag(void)
 {
     SPL_REQUIRE(Rtc_DbpSet() != 0U, SPL_ERR_STATE); /* DBP = 0, write lost */
     RTC->SCR = RTC_SCR_CWUTF;
+    /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
+    (void)RTC->SR;
     return SPL_OK;
 }
 

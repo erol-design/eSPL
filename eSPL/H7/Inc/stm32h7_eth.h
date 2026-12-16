@@ -140,7 +140,9 @@ typedef struct
     /* Starts the DMA (Rx, Tx), then the MAC (TE, RE). STATE: not initialised or already running. */
     SPL_Status ETH_Start(ETH_Handle *h);
     /* RM 58.9.5 stop order: Tx DMA, wait idle, MAC, Rx drain, Rx DMA, flush Tx queue. STATE: not running.
-     * SPL_ERR_TIMEOUT: an idle wait exceeded poll_budget (MAC and DMA are asked to stop anyway, the Tx flush is skipped). When both
+     * SPL_ERR_TIMEOUT: an idle wait exceeded poll_budget (MAC and DMA are asked to stop anyway, the Tx flush is skipped; no
+     * further wait is spent after the first timeout, the Rx DMA stop is waited for only with the Tx DMA stopped / suspended:
+     * a call blocks for at most one poll_budget plus the final Rx DMA wait of a stopped Tx DMA). When both
      * DMA processes are stopped the rings are reset: queued Tx frames and Rx frames not yet polled are dropped, Tx buffers are
      * not returned. When a DMA process is still not stopped the rings are NOT touched (no write to a running DMA);
      * ETH_Start then answers STATE until ETH_Init (software reset) ran again. The handle stays valid, so MDIO (PHY access) keeps

@@ -215,7 +215,8 @@ SPL_Status NVIC_SysTickConfig(uint32_t reload, NVIC_SysTickClockTypeDef clock, u
 
 SPL_Status NVIC_SysTickStop(void)
 {
-    /* Write back CLKSOURCE only: never copy the read-only COUNTFLAG back. */
+    /* Write back CLKSOURCE only: never copy the read-only COUNTFLAG back.
+     * RMW-OK: the read clears COUNTFLAG; the counter stops here, a pending count is moot. */
     SysTick->CTRL = SysTick->CTRL & SysTick_CTRL_CLKSOURCE_Msk;
     return SPL_OK;
 }

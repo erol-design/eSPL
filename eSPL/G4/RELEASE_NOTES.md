@@ -1,5 +1,14 @@
 # eSPL STM32G4 release notes
 
+## v0.18.0 candidate, update (2026-12-17)
+
+- Fix in the CMSIS startup files: vector table entries that the ST files leave empty or misplace
+  although the device header defines the interrupt. STM32G471: FDCAN1, FDCAN2, TIM20; STM32G411:
+  COMP4; STM32G4A1 (Arm startup): AES. See `CMSIS/Device/SOURCE.md`.
+- LPTIM header: the recommended sequence with interrupts was wrong (it ended in `SPL_ERR_STATE`);
+  polling and interrupt sequences are now described separately. No code change.
+- TAMP and USART caller notes corrected; `Docs/API.md` regenerated.
+
 ## v0.18.0 candidate, package update (2026-11-17)
 
 - MIT license file and `SPDX-License-Identifier: MIT` in every source; third-party notices and

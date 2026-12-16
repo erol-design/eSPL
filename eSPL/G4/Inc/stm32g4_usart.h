@@ -104,7 +104,7 @@ extern "C"
      * USART_ErrorFlags before clearing.
      *
      * Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the
-     * received frame is lost.
+     * frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt).
      *
      * @param[in]  instance USART instance.
      * @param[out] byte     Value read.
@@ -410,7 +410,7 @@ extern "C"
      * receive error RDR is not read.
      *
      * Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the
-     * received frame is lost.
+     * frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt).
      *
      * @param[in]  instance USART instance.
      * @param[out] data     RDR[8:0]; the parity bit included when parity is enabled.

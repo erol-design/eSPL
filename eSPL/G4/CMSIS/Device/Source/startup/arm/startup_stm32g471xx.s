@@ -100,8 +100,8 @@ __Vectors       DCD     __initial_sp               ; Top of Stack
                 DCD     ADC1_2_IRQHandler                 ; ADC1 and ADC2
                 DCD     USB_HP_IRQHandler                 ; USB Device High Priority
                 DCD     USB_LP_IRQHandler                 ; USB Device Low Priority
-                DCD     0                                 ; Reserved
-                DCD     0                                 ; Reserved
+                DCD     FDCAN1_IT0_IRQHandler             ; FDCAN1_IT0
+                DCD     FDCAN1_IT1_IRQHandler             ; FDCAN1_IT1
                 DCD     EXTI9_5_IRQHandler                ; External Line[9:5]s
                 DCD     TIM1_BRK_TIM15_IRQHandler         ; TIM1 Break, Transition error, Index error and TIM15
                 DCD     TIM1_UP_TIM16_IRQHandler          ; TIM1 Update and TIM16
@@ -156,17 +156,17 @@ __Vectors       DCD     __initial_sp               ; Top of Stack
                 DCD     0                                 ; Reserved
                 DCD     CRS_IRQHandler                    ; CRS Interrupt
                 DCD     SAI1_IRQHandler                   ; Serial Audio Interface 1 global interrupt
-                DCD     0                                 ; Reserved
-                DCD     0                                 ; Reserved
-                DCD     0                                 ; Reserved
-                DCD     0                                 ; Reserved
+                DCD     TIM20_BRK_IRQHandler              ; TIM20_BRK
+                DCD     TIM20_UP_IRQHandler               ; TIM20_UP
+                DCD     TIM20_TRG_COM_IRQHandler          ; TIM20_TRG_COM
+                DCD     TIM20_CC_IRQHandler               ; TIM20_CC
                 DCD     FPU_IRQHandler                    ; FPU
                 DCD     I2C4_EV_IRQHandler                ; I2C4 event
                 DCD     I2C4_ER_IRQHandler                ; I2C4 error
                 DCD     SPI4_IRQHandler                   ; SPI4
                 DCD     0                                 ; Reserved
-                DCD     0                                 ; Reserved
-                DCD     0                                 ; Reserved
+                DCD     FDCAN2_IT0_IRQHandler             ; FDCAN2_IT0
+                DCD     FDCAN2_IT1_IRQHandler             ; FDCAN2_IT1
                 DCD     0                                 ; Reserved
                 DCD     0                                 ; Reserved
                 DCD     RNG_IRQHandler                    ; RNG global interrupt
@@ -267,6 +267,8 @@ Default_Handler PROC
         EXPORT     ADC1_2_IRQHandler                 [WEAK]
         EXPORT     USB_HP_IRQHandler                 [WEAK]
         EXPORT     USB_LP_IRQHandler                 [WEAK]
+        EXPORT     FDCAN1_IT0_IRQHandler             [WEAK]
+        EXPORT     FDCAN1_IT1_IRQHandler             [WEAK]
         EXPORT     EXTI9_5_IRQHandler                [WEAK]
         EXPORT     TIM1_BRK_TIM15_IRQHandler         [WEAK]
         EXPORT     TIM1_UP_TIM16_IRQHandler          [WEAK]
@@ -309,10 +311,16 @@ Default_Handler PROC
         EXPORT     COMP4_IRQHandler                  [WEAK]
         EXPORT     CRS_IRQHandler                    [WEAK]
         EXPORT     SAI1_IRQHandler                   [WEAK]
+        EXPORT     TIM20_BRK_IRQHandler              [WEAK]
+        EXPORT     TIM20_UP_IRQHandler               [WEAK]
+        EXPORT     TIM20_TRG_COM_IRQHandler          [WEAK]
+        EXPORT     TIM20_CC_IRQHandler               [WEAK]
         EXPORT     FPU_IRQHandler                    [WEAK]
         EXPORT     I2C4_EV_IRQHandler                [WEAK]
         EXPORT     I2C4_ER_IRQHandler                [WEAK]
         EXPORT     SPI4_IRQHandler                   [WEAK]
+        EXPORT     FDCAN2_IT0_IRQHandler             [WEAK]
+        EXPORT     FDCAN2_IT1_IRQHandler             [WEAK]
         EXPORT     RNG_IRQHandler                    [WEAK]
         EXPORT     LPUART1_IRQHandler                [WEAK]
         EXPORT     I2C3_EV_IRQHandler                [WEAK]
@@ -347,6 +355,8 @@ DMA1_Channel7_IRQHandler
 ADC1_2_IRQHandler
 USB_HP_IRQHandler
 USB_LP_IRQHandler
+FDCAN1_IT0_IRQHandler
+FDCAN1_IT1_IRQHandler
 EXTI9_5_IRQHandler
 TIM1_BRK_TIM15_IRQHandler
 TIM1_UP_TIM16_IRQHandler
@@ -389,10 +399,16 @@ COMP1_2_3_IRQHandler
 COMP4_IRQHandler
 CRS_IRQHandler
 SAI1_IRQHandler
+TIM20_BRK_IRQHandler
+TIM20_UP_IRQHandler
+TIM20_TRG_COM_IRQHandler
+TIM20_CC_IRQHandler
 FPU_IRQHandler
 I2C4_EV_IRQHandler
 I2C4_ER_IRQHandler
 SPI4_IRQHandler
+FDCAN2_IT0_IRQHandler
+FDCAN2_IT1_IRQHandler
 RNG_IRQHandler
 LPUART1_IRQHandler
 I2C3_EV_IRQHandler

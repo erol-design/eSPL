@@ -2695,7 +2695,7 @@ Nominal timeout in microseconds at IWDG_LSI_NOMINAL_HZ (pure calculation).
 
 ## stm32g4_lptim.h
 
-Low-power timer driver (LPTIM, RM0440 Rev 9 section 33). Scope: LPTIM1 only (the only instance on the supported SKUs; any other pointer is SPL_ERR_PARAM). LPTIM_OR input remap is not handled. Usage (RM0440 33.4.10/33.4.12 and ST's reference flow): LPTIM_Init (ENABLE=0) -> LPTIM_InterruptConfig (ENABLE=0) -> LPTIM_Enable -> LPTIM_SetAutoReload / LPTIM_SetCompare -> poll LPTIM_SyncStatus until OK (also covers the two-counter-clock enable latency) -> LPTIM_Start. Common rules: no function waits; no static state (ARR/CMP write tracking lives in the caller's LPTIM_SyncTypeDef); no clock is enabled here. CR command bits are never copied back. Caller duties (all APIs):  - Clock: kernel clock RCC_CCIPR.LPTIM1SEL and bus clock RCC_APB1ENR1.LPTIM1EN (RCC module /    board layer).  - Pins: GPIO AF for LPTIM1_IN1, IN2, ETR, OUT.  - Polling: bound every LPTIM_SyncStatus poll (caller timeout): ARROK/CMPOK come from the    kernel clock domain, and with CKSEL=1 Input1 is the kernel clock (RM0440 33.4.11), so    without input edges they never set.  - Concurrency: serialize all callers per instance; one owner per LPTIM_SyncTypeDef. Contract: Docs/v0.11_LPTIM_CONTRACT.md.
+Low-power timer driver (LPTIM, RM0440 Rev 9 section 33). Scope: LPTIM1 only (the only instance on the supported SKUs; any other pointer is SPL_ERR_PARAM). LPTIM_OR input remap is not handled. Usage (RM0440 33.4.10/33.4.12). IER is written only with ENABLE=0, ARR / CMP only with ENABLE=1 and IER=0 (ES0431 2.9.2, see LPTIM_SetAutoReload), so interrupts come after them:   polling:   LPTIM_Init (ENABLE=0) -> LPTIM_Enable -> LPTIM_SetAutoReload / LPTIM_SetCompare              -> poll LPTIM_SyncStatus until OK (also covers the two-counter-clock enable              latency) -> LPTIM_Start.   interrupt: the polling sequence up to SyncStatus OK -> LPTIM_Disable (IER=0: CR=0 only,              ARR / CMP keep their values) -> LPTIM_ClearFlags (stale flags, IER still 0)              -> LPTIM_InterruptConfig -> LPTIM_Enable -> two counter clocks -> LPTIM_Start.   With IER != 0 ARR / CMP cannot change: LPTIM_Disable then takes the ES0431 2.9.1 RCC reset   path (every register to its reset value), so run the whole sequence again. (Before 2026-12-06 this comment put LPTIM_InterruptConfig before the ARR / CMP writes; that order ends in SPL_ERR_STATE as soon as an interrupt is enabled.) Common rules: no function waits; no static state (ARR/CMP write tracking lives in the caller's LPTIM_SyncTypeDef); no clock is enabled here. CR command bits are never copied back. Caller duties (all APIs):  - Clock: kernel clock RCC_CCIPR.LPTIM1SEL and bus clock RCC_APB1ENR1.LPTIM1EN (RCC module /    board layer).  - Pins: GPIO AF for LPTIM1_IN1, IN2, ETR, OUT.  - Polling: bound every LPTIM_SyncStatus poll (caller timeout): ARROK/CMPOK come from the    kernel clock domain, and with CKSEL=1 Input1 is the kernel clock (RM0440 33.4.11), so    without input edges they never set.  - Concurrency: serialize all callers per instance; one owner per LPTIM_SyncTypeDef. Contract: Docs/v0.11_LPTIM_CONTRACT.md.
 
 ### `LPTIM_Init`
 
@@ -2727,7 +2727,7 @@ SPL_Status LPTIM_Enable(LPTIM_TypeDef *lptim);
 
 CR = ENABLE (RSTARE kept, command bits never written back).
 
-- Caller: LPTIM_Init / LPTIM_InterruptConfig first (both refused once enabled).
+- Caller: LPTIM_Init first (refused once enabled); LPTIM_InterruptConfig only in the interrupt sequence of the file header, after the ARR / CMP writes and LPTIM_Disable.
 - Level: `PARAM[F]`
 
 ### `LPTIM_Disable`
@@ -4315,7 +4315,7 @@ SPL_Status TAMP_FilterConfig(uint8_t frequency, uint8_t filter, uint8_t precharg
 
 FLTCR: frequency 0..7, filter 0..3, precharge 0..3, pull-up disable. An external input enabled -> STATE (FLTCR is shared by all inputs).
 
-- Caller: none beyond the file-header duties.
+- Caller: TAMP is in the backup domain and keeps TAMPxE across a system reset: after a reset disable every external input (TAMP_InputConfig, enable = 0) before calling this.
 - Level: `PARAM[F] STATE[F,r]`
 
 ### `TAMP_InternalConfig`
@@ -5200,7 +5200,7 @@ SPL_Status USART_TryRead(USART_TypeDef *instance, uint8_t *byte);
 
 @brief Reads one 8-bit value if receive data is available. DESTRUCTIVE: on OK RDR is read and one element is popped from the receive FIFO. While PE, FE, NE or ORE is set RDR is not read and the flags are kept; capture them with USART_ErrorFlags before clearing.
 
-- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the received frame is lost. @param[in]  instance USART instance. @param[out] byte     Value read. @retval SPL_OK          RDR read, byte written. @retval SPL_WOULD_BLOCK No receive data (RXNE/RXFNE = 0). @retval SPL_ERR_HW      Receive error flag set; RDR not read. @retval SPL_ERR_STATE   UE or RE cleared, or data field wider than 8 bits. @retval SPL_ERR_PARAM   Invalid instance or NULL output. @note Data only: with parity (PCE=1) or a 7-bit frame the parity bit is masked off (CCL-2       YAP-09). USART_TryWrite: bits above the frame's data width are not sent.
+- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt). @param[in]  instance USART instance. @param[out] byte     Value read. @retval SPL_OK          RDR read, byte written. @retval SPL_WOULD_BLOCK No receive data (RXNE/RXFNE = 0). @retval SPL_ERR_HW      Receive error flag set; RDR not read. @retval SPL_ERR_STATE   UE or RE cleared, or data field wider than 8 bits. @retval SPL_ERR_PARAM   Invalid instance or NULL output. @note Data only: with parity (PCE=1) or a 7-bit frame the parity bit is masked off (CCL-2       YAP-09). USART_TryWrite: bits above the frame's data width are not sent.
 - Level: `PARAM[F] STATE[F] HW[r] WOULD_BLOCK[r]`
 
 ### `USART_ClearErrors`
@@ -5332,7 +5332,7 @@ SPL_Status USART_TryRead9(USART_TypeDef *instance, uint16_t *data);
 
 @brief Reads one raw value of up to 9 bits through the wide RDR path if data is available. DESTRUCTIVE: on OK RDR is read and one element is popped from the receive FIFO. On a receive error RDR is not read.
 
-- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the received frame is lost. @param[in]  instance USART instance. @param[out] data     RDR[8:0]; the parity bit included when parity is enabled. @retval SPL_OK          Raw value read. @retval SPL_WOULD_BLOCK No receive data. @retval SPL_ERR_HW      PE, FE, NE or ORE set; RDR not read. @retval SPL_ERR_STATE   UE or RE cleared. @retval SPL_ERR_PARAM   Invalid instance or NULL output.
+- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt). @param[in]  instance USART instance. @param[out] data     RDR[8:0]; the parity bit included when parity is enabled. @retval SPL_OK          Raw value read. @retval SPL_WOULD_BLOCK No receive data. @retval SPL_ERR_HW      PE, FE, NE or ORE set; RDR not read. @retval SPL_ERR_STATE   UE or RE cleared. @retval SPL_ERR_PARAM   Invalid instance or NULL output.
 - Level: `PARAM[F] STATE[F] HW[r] WOULD_BLOCK[r]`
 
 ### `USART_ITConfig`

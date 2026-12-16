@@ -211,7 +211,7 @@ g_pfnVectors:
 	.word	0
 	.word	0
 	.word	COMP1_2_3_IRQHandler
-	.word	0
+	.word	COMP4_IRQHandler
 	.word	0
 	.word	0
 	.word	0
@@ -447,6 +447,9 @@ g_pfnVectors:
 
 	.weak	COMP1_2_3_IRQHandler
 	.thumb_set COMP1_2_3_IRQHandler,Default_Handler
+
+	.weak	COMP4_IRQHandler
+	.thumb_set COMP4_IRQHandler,Default_Handler
 
 	.weak	CRS_IRQHandler
 	.thumb_set CRS_IRQHandler,Default_Handler

@@ -26,10 +26,19 @@ extern "C"
  * all writers of that instance.
  * Serialize all callers per instance.
  *
- * Usage, recommended sequence (RM0444 26.4.11 / 26.4.13 and ST's reference flow):
- *   LPTIM_Init (ENABLE=0) -> LPTIM_InterruptConfig (ENABLE=0) -> LPTIM_Enable
- *   -> LPTIM_SetAutoReload / LPTIM_SetCompare -> poll LPTIM_SyncStatus until
- *   OK (also covers the two-counter-clock enable latency) -> LPTIM_Start.
+ * Usage, recommended sequence (RM0444 26.4.11 / 26.4.13). IER is written only with ENABLE=0,
+ * ARR / CMP only with ENABLE=1 and IER=0 (ES0548 2.9.2), so interrupts are enabled after the
+ * ARR / CMP writes:
+ *   polling:   LPTIM_Init (ENABLE=0) -> LPTIM_Enable -> LPTIM_SetAutoReload / LPTIM_SetCompare
+ *              -> poll LPTIM_SyncStatus until OK (also covers the two-counter-clock enable
+ *              latency) -> LPTIM_Start.
+ *   interrupt: the polling sequence up to SyncStatus OK -> LPTIM_Disable (IER=0: CR=0 only,
+ *              ARR / CMP keep their values) -> LPTIM_ClearFlags (stale flags, IER still 0)
+ *              -> LPTIM_InterruptConfig -> LPTIM_Enable -> two counter clocks -> LPTIM_Start.
+ *   With IER != 0 ARR / CMP cannot change: LPTIM_Disable then takes the ES0548 2.9.1 RCC reset
+ *   path (every register to its reset value), so run the whole sequence again.
+ * (Before 2026-12-06 this comment put LPTIM_InterruptConfig before the ARR / CMP writes; that
+ * order ends in SPL_ERR_STATE as soon as an interrupt is enabled.)
  * Bound the SyncStatus poll (caller timeout): ARROK/CMPOK come from the
  * kernel clock domain, and with CKSEL=1 Input1 is the kernel clock
  * (RM0444 26.4.12), so without input edges they never set. */
@@ -105,7 +114,8 @@ SPL_Status LPTIM_Init(LPTIM_TypeDef *lptim, const LPTIM_InitTypeDef *init);
 SPL_Status LPTIM_InterruptConfig(LPTIM_TypeDef *lptim, uint32_t mask);
 /* CR = ENABLE (RSTARE kept, command bits never written back). */
 /* Caller: poll LPTIM_SyncStatus after the ARR / CMP writes (covers the two-counter-clock enable
- * latency) before LPTIM_Start. */
+ * latency) before LPTIM_Start; in the interrupt sequence (Usage) wait two counter clocks after
+ * the second LPTIM_Enable instead. */
 /* Level: PARAM[F] */
 SPL_Status LPTIM_Enable(LPTIM_TypeDef *lptim);
 /* IER = 0: CR = 0. Cannot touch the caller's sync state: zero every

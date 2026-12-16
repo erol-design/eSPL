@@ -41,6 +41,7 @@ int main(void)
     EX_CHECK(TIM_ClearUpdate(TIM6));
     EX_CHECK(TIM_UpdateInterrupt(TIM6, 1U));
     EX_CHECK(NVIC_SetIrqPriority(TIM6_DAC_LPTIM1_IRQn, 1U));
+    EX_CHECK(NVIC_ClearPending(TIM6_DAC_LPTIM1_IRQn)); /* NVIC_Enable caller duty */
     EX_CHECK(NVIC_Enable(TIM6_DAC_LPTIM1_IRQn));
     EX_CHECK(TIM_Enable(TIM6, 1U));
 

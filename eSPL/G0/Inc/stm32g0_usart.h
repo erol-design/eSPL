@@ -57,7 +57,7 @@ SPL_Status USART_Init(USART_TypeDef *instance, const USART_InitTypeDef *cfg);
 /* Level: PARAM[F] STATE[F] WOULD_BLOCK[r] */
 SPL_Status USART_TryWrite(USART_TypeDef *instance, uint8_t byte);
 /* Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the
- * received frame is lost. */
+ * frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt). */
 /* Level: PARAM[F] STATE[F] HW[r] WOULD_BLOCK[r] */
 SPL_Status USART_TryRead(USART_TypeDef *instance, uint8_t *byte);
 /* Caller: capture USART_ErrorFlags first; this clears all four flags, so an error arriving after
@@ -215,7 +215,7 @@ SPL_Status USART_DriverEnableConfig(USART_TypeDef *instance, uint8_t enable, uin
 /* Level: PARAM[F] STATE[F] WOULD_BLOCK[r] */
 SPL_Status USART_TryWrite9(USART_TypeDef *instance, uint16_t data);
 /* Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the
- * received frame is lost. */
+ * frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt). */
 /* Level: PARAM[F] STATE[F] HW[r] WOULD_BLOCK[r] */
 SPL_Status USART_TryRead9(USART_TypeDef *instance, uint16_t *data);
 

@@ -1,5 +1,10 @@
 # eSPL STM32H7 release notes
 
+## v0.4.0-dev, update (2026-12-17)
+
+- ETH: `ETH_Stop` spends no further wait after its first time-out. With the PHY clock gone (cable
+  pulled under transmit load) it blocked for several `poll_budget` periods.
+
 ## v0.4.0-dev, update (2026-11-30)
 
 - ETH: optional Tx checksum offload (`ETH_OFFLOAD_TX_CSUM`, IPv4 header and TCP / UDP / ICMP

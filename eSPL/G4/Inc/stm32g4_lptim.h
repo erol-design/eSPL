@@ -13,10 +13,18 @@ extern "C"
 /* Low-power timer driver (LPTIM, RM0440 Rev 9 section 33).
  * Scope: LPTIM1 only (the only instance on the supported SKUs; any other pointer is
  * SPL_ERR_PARAM). LPTIM_OR input remap is not handled.
- * Usage (RM0440 33.4.10/33.4.12 and ST's reference flow): LPTIM_Init (ENABLE=0) ->
- * LPTIM_InterruptConfig (ENABLE=0) -> LPTIM_Enable -> LPTIM_SetAutoReload / LPTIM_SetCompare ->
- * poll LPTIM_SyncStatus until OK (also covers the two-counter-clock enable latency) ->
- * LPTIM_Start.
+ * Usage (RM0440 33.4.10/33.4.12). IER is written only with ENABLE=0, ARR / CMP only with
+ * ENABLE=1 and IER=0 (ES0431 2.9.2, see LPTIM_SetAutoReload), so interrupts come after them:
+ *   polling:   LPTIM_Init (ENABLE=0) -> LPTIM_Enable -> LPTIM_SetAutoReload / LPTIM_SetCompare
+ *              -> poll LPTIM_SyncStatus until OK (also covers the two-counter-clock enable
+ *              latency) -> LPTIM_Start.
+ *   interrupt: the polling sequence up to SyncStatus OK -> LPTIM_Disable (IER=0: CR=0 only,
+ *              ARR / CMP keep their values) -> LPTIM_ClearFlags (stale flags, IER still 0)
+ *              -> LPTIM_InterruptConfig -> LPTIM_Enable -> two counter clocks -> LPTIM_Start.
+ *   With IER != 0 ARR / CMP cannot change: LPTIM_Disable then takes the ES0431 2.9.1 RCC reset
+ *   path (every register to its reset value), so run the whole sequence again.
+ * (Before 2026-12-06 this comment put LPTIM_InterruptConfig before the ARR / CMP writes; that
+ * order ends in SPL_ERR_STATE as soon as an interrupt is enabled.)
  * Common rules: no function waits; no static state (ARR/CMP write tracking lives in the
  * caller's LPTIM_SyncTypeDef); no clock is enabled here. CR command bits are never copied back.
  * Caller duties (all APIs):
@@ -99,7 +107,8 @@ extern "C"
     /* Level: PARAM[F] STATE[r] */
     SPL_Status LPTIM_InterruptConfig(LPTIM_TypeDef *lptim, uint32_t mask);
     /* CR = ENABLE (RSTARE kept, command bits never written back). */
-    /* Caller: LPTIM_Init / LPTIM_InterruptConfig first (both refused once enabled). */
+    /* Caller: LPTIM_Init first (refused once enabled); LPTIM_InterruptConfig only in the
+     * interrupt sequence of the file header, after the ARR / CMP writes and LPTIM_Disable. */
     /* Level: PARAM[F] */
     SPL_Status LPTIM_Enable(LPTIM_TypeDef *lptim);
     /* IER = 0: CR = 0. The caller's sync state is not touched.

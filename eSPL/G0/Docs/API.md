@@ -2811,7 +2811,7 @@ SPL_Status LPTIM_Enable(LPTIM_TypeDef *lptim);
 
 CR = ENABLE (RSTARE kept, command bits never written back).
 
-- Caller: poll LPTIM_SyncStatus after the ARR / CMP writes (covers the two-counter-clock enable latency) before LPTIM_Start.
+- Caller: poll LPTIM_SyncStatus after the ARR / CMP writes (covers the two-counter-clock enable latency) before LPTIM_Start; in the interrupt sequence (Usage) wait two counter clocks after the second LPTIM_Enable instead.
 - Level: `PARAM[F]`
 
 ### `LPTIM_Disable`
@@ -4051,7 +4051,7 @@ SPL_Status TAMP_FilterConfig(uint8_t frequency, uint8_t filter, uint8_t precharg
 
 FLTCR (passive inputs): frequency 0..7, filter 0..3, precharge 0..3, pull-up disable. An external input enabled -> STATE (shared by all inputs).
 
-- Caller: none beyond the file-header duties.
+- Caller: TAMP is in the backup domain and keeps TAMPxE across a system reset: after a reset disable every external input (TAMP_InputConfig, enable = 0) before calling this.
 - Level: `PARAM[F] STATE[F]`
 
 ### `TAMP_InternalConfig`
@@ -5027,7 +5027,7 @@ Single-step nonblocking accesses. No register write on any non-OK result. Accept
 SPL_Status USART_TryRead(USART_TypeDef *instance, uint8_t *byte);
 ```
 
-- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the received frame is lost.
+- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt).
 - Level: `PARAM[F] STATE[F] HW[r] WOULD_BLOCK[r]`
 
 ### `USART_ClearErrors`
@@ -5153,7 +5153,7 @@ SPL_Status USART_TryWrite9(USART_TypeDef *instance, uint16_t data);
 SPL_Status USART_TryRead9(USART_TypeDef *instance, uint16_t *data);
 ```
 
-- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the received frame is lost.
+- Caller: after ERR_HW capture USART_ErrorFlags, then clear (USART_ClearErrorFlags); the frame stays in RDR (RXNE kept), so the next TryRead returns it (possibly corrupt).
 - Level: `PARAM[F] STATE[F] HW[r] WOULD_BLOCK[r]`
 
 ### `USART_ITConfig`
