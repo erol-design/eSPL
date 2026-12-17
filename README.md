@@ -228,9 +228,10 @@ Test coverage, known limitations, supported silicon revisions, and verification 
 | `eSPL/G4` | STM32G4 drivers (`Inc`, `Src`, `Private`), CMSIS, example, README, release notes |
 | `eSPL/H7` | STM32H7 drivers (`Inc`, `Src`, `Private`), CMSIS, README, release notes |
 | `eSPL/M467` | Nuvoton M467: patched Nuvoton BSP, Ethernet and SD card drivers, start project, README, release notes |
-| `eSPL/LAN` | lwIP network interface, ports for STM32H7 and M460, Modbus TCP / RTU library, README |
+| `eSPL/LAN` | lwIP network interface, ports for STM32H7, STM32F407/417 and M460, Modbus TCP / RTU library, README |
 | `eSPL/USB` | USB device layer on TinyUSB, ports for STM32G4, STM32H7 and M460, examples, README |
 | `eSPL/SD` | SD memory card layer for STM32H7, README |
+| `resources/SPL/STM32F4_SPL/STM32F4xx_ETH_Autometry` | Ethernet MAC driver for STM32F407/417, used with the ST Standard Peripheral Library (not included), README |
 | `resources/ThirdParty` | lwIP, TinyUSB and FatFs sources with eSPL fixes; littlefs, unmodified |
 
 Each family README explains how to add the library to a project. Verification tooling, test suites and design documents are not part of the published package. ST reference manuals and errata sheets are cited by document number and are not redistributed.

@@ -7,6 +7,7 @@ Ethernet layer for lwIP (`NO_SYS = 1`, raw API) on top of the eSPL Ethernet MAC 
 | `common` | `lan_netif`: lwIP network interface, independent of the MCU family; `lan_rand`: random numbers and TCP initial sequence numbers; `lan_prof.h`: optional cycle measurement hooks |
 | `port/lwip` | lwIP configuration: `lwipopts.h`, `lwippools.h`, `arch/cc.h`, `lan_hooks.h` |
 | `port/stm32h7` | Port for `eSPL/H7` (`stm32h7_eth`) |
+| `port/stm32f4` | Port for STM32F407 / F417 with the [Autometry Ethernet driver](../../resources/SPL/STM32F4_SPL/STM32F4xx_ETH_Autometry/README.md); needs the ST Standard Peripheral Library V1.8.1, which is not in this repository |
 | `port/m460` | Port for `eSPL/M467` (`m460_eth`) |
 | `modbus` | Modbus TCP server and RTU slave, see its [README](modbus/README.md) |
 | `Modbus-SM` | The same library plus RTU master and TCP client, see its [README](Modbus-SM/README.md) |
@@ -38,7 +39,7 @@ entropy source `lan_m460_entropy`; the default one reports a failure.
 
 ## Status
 
-Pre-release. The H7 and M460 ports were run on NUCLEO-H753ZI and NuMaker-M467HJ. `H753_QuickStart` is build-tested only.
+Pre-release. The H7, STM32F4 and M460 ports were run on NUCLEO-H753ZI, an STM32F407 board and NuMaker-M467HJ. `H753_QuickStart` is build-tested only.
 
 ## License
 
