@@ -19,7 +19,7 @@ DBGMCU, NVIC/SysTick, L1 cache, MPU, DMA1/2 + DMAMUX1, BDMA + DMAMUX2, MDMA, USA
 SPI, I2C, CRC, IWDG, WWDG, RNG, RAMECC, TIM, LPTIM, EXTI, RTC, HRTIM, FDCAN, ADC, DAC, COMP,
 VREFBUF, OPAMP, QUADSPI, DLYB, FMC (SDRAM / SRAM / NOR), SDMMC, CRS, ETH (MAC + DMA descriptors).
 
-Not included: USB device stack (the TinyUSB port is not part of this package), MDIOS, NAND,
+Not included: USB device stack (see `eSPL/USB`), MDIOS, NAND,
 IrDA / smartcard / LIN modes of USART, I2S mode of SPI, SMBus, eMMC, and the peripherals CEC,
 CRYP, HASH, DCMI, DFSDM, DMA2D, LTDC, JPEG, HSEM, SAI, SPDIFRX, SWPMI.
 
