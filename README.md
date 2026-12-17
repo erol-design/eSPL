@@ -230,7 +230,8 @@ Test coverage, known limitations, supported silicon revisions, and verification 
 | `eSPL/M467` | Nuvoton M467: patched Nuvoton BSP, Ethernet and SD card drivers, start project, README, release notes |
 | `eSPL/LAN` | lwIP network interface, ports for STM32H7 and M460, Modbus TCP / RTU library, README |
 | `eSPL/USB` | USB device layer on TinyUSB, ports for STM32G4, STM32H7 and M460, examples, README |
-| `resources/ThirdParty` | lwIP and TinyUSB sources with eSPL fixes |
+| `eSPL/SD` | SD memory card layer for STM32H7, README |
+| `resources/ThirdParty` | lwIP, TinyUSB and FatFs sources with eSPL fixes |
 
 Each family README explains how to add the library to a project. Verification tooling, test suites and design documents are not part of the published package. ST reference manuals and errata sheets are cited by document number and are not redistributed.
 
@@ -301,7 +302,7 @@ Security-relevant problems (for example a bypass of a flash protection or key-ha
 
 ## License
 
-eSPL is released under the MIT License (`LICENSE`). Third-party components keep their own licenses: CMSIS Core (Arm) and CMSIS Device (ST) under each family's `CMSIS/` folder are Apache-2.0 (see `eSPL/G0/THIRD_PARTY_NOTICES.md`); the Nuvoton BSP under `eSPL/M467/BSP` is third-party code, mainly Apache-2.0 (see `eSPL/M467/THIRD_PARTY_NOTICES.md`). lwIP (BSD-3-Clause) and TinyUSB (MIT) are under `resources/ThirdParty`.
+eSPL is released under the MIT License (`LICENSE`). Third-party components keep their own licenses: CMSIS Core (Arm) and CMSIS Device (ST) under each family's `CMSIS/` folder are Apache-2.0 (see `eSPL/G0/THIRD_PARTY_NOTICES.md`); the Nuvoton BSP under `eSPL/M467/BSP` is third-party code, mainly Apache-2.0 (see `eSPL/M467/THIRD_PARTY_NOTICES.md`). lwIP (BSD-3-Clause), TinyUSB (MIT) and FatFs (BSD-style) are under `resources/ThirdParty`.
 
 ---
 

@@ -31,7 +31,7 @@ The BSP header `emac_reg.h` does not match the Ethernet MAC of this device; use 
 2. Include paths: `BSP/Library/CMSIS/Include`, `BSP/Library/Device/Nuvoton/m460/Include`,
    `BSP/Library/StdDriver/inc`.
 3. For `EMAC` or `SDH` also add its `Inc` folder and `eSPL/Common/Inc`.
-4. `m460_sd_diskio.c` needs FatFs (not included) with a sector size of 512.
+4. `m460_sd_diskio.c` needs FatFs (`resources/ThirdParty/fatfs/0.16-espl`) with a sector size of 512.
 
 With GCC supply your own syscalls; the vendor file is not included (`THIRD_PARTY_NOTICES.md`).
 
