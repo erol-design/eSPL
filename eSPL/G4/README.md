@@ -64,6 +64,9 @@ The quickest start is **`Examples/G431_Template`** (NUCLEO-G431RB): 170 MHz cloc
 ST-LINK virtual COM port at 115200 baud, with a Keil MDK project and a CMake / Arm GCC build.
 Copy it and adapt the board values. `Examples/G431_Blink` is a smaller Keil-only example.
 
+[`Examples/Peripherals`](Examples/Peripherals) has 62 examples that cover every driver module (Keil MDK or
+CMake + Arm GCC; build verified, not yet run on a board).
+
 ## Toolchains
 
 Keil MDK with Arm Compiler 6.22 (primary), clang (Arm target), Arm GCC 14.2 (CMake build).

@@ -8,6 +8,8 @@
 - LPTIM header: the recommended sequence with interrupts was wrong (it ended in `SPL_ERR_STATE`);
   polling and interrupt sequences are now described separately. No code change.
 - TAMP and USART caller notes corrected; `Docs/API.md` regenerated.
+- New `Examples/Peripherals`: 62 examples that cover every driver module, with Keil projects and
+  CMake. Built only, not yet run on a board.
 
 ## v0.18.0 candidate, package update (2026-11-17)
 
