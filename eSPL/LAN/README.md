@@ -12,6 +12,7 @@ Ethernet layer for lwIP (`NO_SYS = 1`, raw API) on top of the eSPL Ethernet MAC 
 | `modbus` | Modbus TCP server and RTU slave, see its [README](modbus/README.md) |
 | `Modbus-SM` | The same library plus RTU master and TCP client, see its [README](Modbus-SM/README.md) |
 | `Examples/H753_QuickStart` | One-file lwIP example for NUCLEO-H753ZI: ping, UDP echo, TCP echo |
+| `Examples/F407_QuickStart` | The same example for STM32F407 with a DP83848 PHY, see its [README](Examples/F407_QuickStart/README.md) |
 
 lwIP is in `resources/ThirdParty/lwip/2.2.1-espl`: version 2.2.1 with eSPL fixes. Use this copy; the configuration
 uses options that the original does not have.
@@ -39,7 +40,8 @@ entropy source `lan_m460_entropy`; the default one reports a failure.
 
 ## Status
 
-Pre-release. The H7, STM32F4 and M460 ports were run on NUCLEO-H753ZI, an STM32F407 board and NuMaker-M467HJ. `H753_QuickStart` is build-tested only.
+Pre-release. The H7, STM32F4 and M460 ports were run on NUCLEO-H753ZI, an STM32F407 board and NuMaker-M467HJ. The two
+`QuickStart` examples are build-tested only.
 
 ## License
 

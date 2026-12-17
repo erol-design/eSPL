@@ -13,6 +13,7 @@ same functions with `ETH_MdioRead` / `ETH_MdioWrite`.
 
 Typical order: `ETH_Init`, `Phy_ScanBus`, `Phy_Reset`, `Phy_AnRestart`, then poll `Phy_Link`; when it returns 1 call
 `ETH_SetLink` with the speed and duplex and `ETH_Start`. When the link is lost call `ETH_Stop`.
+Complete example with lwIP: `eSPL/LAN/Examples/F407_QuickStart`.
 
 ## Needed from ST (not in this repository)
 
