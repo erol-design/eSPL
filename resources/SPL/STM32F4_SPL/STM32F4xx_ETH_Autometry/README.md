@@ -5,7 +5,14 @@ The API follows the eSPL H7 Ethernet driver. The LAN port `eSPL/LAN/port/stm32f4
 
 - RMII only, one transmit and one receive ring, one buffer per frame
 - MDIO access, 10 / 100 Mbit/s, start / stop / abort, optional checksum offload, optional zero-copy receive
-- Not included: MII, PTP, wake-up, VLAN, flow control, jumbo frames, PHY driver
+- Not included: MII, PTP, wake-up, VLAN, flow control, jumbo frames
+
+`Phy/eth_phy_dp83848.c/.h` is an optional helper for the TI DP83848 PHY: address scan, reset, auto-negotiation restart,
+link / speed / duplex. The application provides `Phy_GetMs()`, a running millisecond counter. For another PHY write the
+same functions with `ETH_MdioRead` / `ETH_MdioWrite`.
+
+Typical order: `ETH_Init`, `Phy_ScanBus`, `Phy_Reset`, `Phy_AnRestart`, then poll `Phy_Link`; when it returns 1 call
+`ETH_SetLink` with the speed and duplex and `ETH_Start`. When the link is lost call `ETH_Stop`.
 
 ## Needed from ST (not in this repository)
 
@@ -25,4 +32,5 @@ comments, is an internal design document and is not published.
 
 ## Status
 
-Run on an STM32F407 board with a DP83848 PHY and lwIP. Pre-release.
+Run on an STM32F407 board with a DP83848 PHY and lwIP. The published PHY helper differs from the version used on the board
+only in its time source (`Phy_GetMs`); in this form it is tested on a PC only. Pre-release.
