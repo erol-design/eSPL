@@ -56,6 +56,11 @@ documents which checks remain at FAST and what the caller must do that the code 
 With clang the CMSIS device header raises `-Wunknown-attributes` (GCC `optimize` attribute);
 add `-Wno-unknown-attributes` if you build with `-Werror`.
 
+## Examples
+
+[`Examples`](Examples): microSD card as a USB disk and an SD card / FatFs test, both for STM32H735G-DK. USB device and
+lwIP examples for NUCLEO-H753ZI are in `eSPL/USB/Examples` and `eSPL/LAN/Examples`.
+
 ## Toolchains
 
 Keil MDK with Arm Compiler 6.22 (primary), clang (Arm target). Other compilers are not tested.

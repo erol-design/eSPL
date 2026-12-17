@@ -29,7 +29,7 @@ FatFs is in `resources/ThirdParty/fatfs/0.16-espl`: version R0.16 with the patch
 `ffconf.h` to your project and set the options there.
 
 On the STM32H7 the application writes the FatFs disk functions (`disk_initialize`, `disk_status`, `disk_read`,
-`disk_write`, `disk_ioctl`) with the `SD_*` calls. FatFs may pass buffers that do not meet the alignment rule above;
+`disk_write`, `disk_ioctl`) with the `SD_*` calls; `eSPL/H7/Examples/H735_SdBench/main.c` contains a working set. FatFs may pass buffers that do not meet the alignment rule above;
 copy those through an aligned buffer. `source/diskio.c` is only the template of the FatFs author, do not compile it
 unchanged. For the M467 these functions are in `eSPL/M467/SDH/Src/m460_sd_diskio.c`.
 

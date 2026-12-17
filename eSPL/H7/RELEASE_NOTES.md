@@ -4,6 +4,7 @@
 
 - ETH: `ETH_Stop` spends no further wait after its first time-out. With the PHY clock gone (cable
   pulled under transmit load) it blocked for several `poll_budget` periods.
+- New `Examples`: `H735_SdUsbMsc` and `H735_SdBench` for STM32H735G-DK.
 
 ## v0.4.0-dev, update (2026-11-30)
 
