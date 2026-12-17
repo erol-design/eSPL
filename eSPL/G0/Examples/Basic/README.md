@@ -4,6 +4,8 @@ Fifteen short programs, each one file, each showing one eSPL G0 driver doing one
 on a NUCLEO-G0B1RE. They share `ex_board.c` (1 ms SysTick tick, LED, user button, console on the
 ST-LINK virtual COM port) so that every example file shows only its own driver.
 
+More scenarios per driver (DMA, interrupts, low power, CAN FD, ...): `../Peripherals`.
+
 Open a terminal on the board's ST-LINK COM port (115200 8N1) to see the output.
 
 | Example | Driver | What it does | Wiring |

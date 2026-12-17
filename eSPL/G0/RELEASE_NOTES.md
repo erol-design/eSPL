@@ -9,6 +9,8 @@
 - TAMP and USART caller notes corrected; `Docs/API.md` regenerated.
 - `Examples/Basic`: `Ex_DelayMs` waits at least the requested time, pending interrupts are cleared
   before they are enabled, and the LSE start is retried while the oscillator is still stopping.
+- New `Examples/Peripherals`: 53 examples that cover every driver module (DMA, interrupts, low
+  power, CAN FD and others), with Keil projects and CMake. Built only, not yet run on a board.
 
 ## v0.20.0-dev (2026-12-01 update)
 

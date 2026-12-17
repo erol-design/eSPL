@@ -36,6 +36,8 @@ or CMake + Arm GCC (build verified, not yet run on a board).
 One small program per driver: [`Examples/Basic`](Examples/Basic) (15 examples: GPIO, EXTI, USART,
 RCC, TIM, ADC, DAC, DMA, CRC, SPI, I2C, IWDG, RTC, FLASH; Keil MDK projects or CMake + Arm GCC,
 build verified, not yet run on a board).
+More scenarios: [`Examples/Peripherals`](Examples/Peripherals) (53 examples that cover every driver
+module; build verified, not yet run on a board).
 
 ```c
 #include "stm32g0_spl.h"   /* all modules; a single module header also works */

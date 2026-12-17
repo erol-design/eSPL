@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<ProjectWorkspace xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="project_mpw.xsd">
+
+  <SchemaVersion>1.0</SchemaVersion>
+
+  <Header>### uVision Project, (C) Keil Software</Header>
+
+  <WorkspaceName>WorkSpace</WorkspaceName>
+
+  <project>
+    <PathAndName>.\ADC\ADC_AnalogWatchdog\ADC_AnalogWatchdog.uvprojx</PathAndName>
+    <NodeIsActive>1</NodeIsActive>
+  </project>
+
+  <project>
+    <PathAndName>.\ADC\ADC_DmaScan\ADC_DmaScan.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\ADC\ADC_Temperature\ADC_Temperature.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\ADC\ADC_TimerTrigger\ADC_TimerTrigger.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\AES\AES_Ctr\AES_Ctr.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\AES\AES_EcbCbc\AES_EcbCbc.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\CEC\CEC_Ping\CEC_Ping.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\COMP\COMP_Threshold\COMP_Threshold.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\CRC\CRC_Polynomials\CRC_Polynomials.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\CRS\CRS_Hsi48Trim\CRS_Hsi48Trim.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\DAC\DAC_DmaSine\DAC_DmaSine.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\DAC\DAC_WaveGeneration\DAC_WaveGeneration.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\DBGMCU\DBGMCU_DeviceId\DBGMCU_DeviceId.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\DMA\DMA_Circular\DMA_Circular.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\DMAMUX\DMAMUX_RequestGenerator\DMAMUX_RequestGenerator.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\EXTI\EXTI_RisingFalling\EXTI_RisingFalling.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\FDCAN\FDCAN_FastPath\FDCAN_FastPath.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\FDCAN\FDCAN_FdBrs\FDCAN_FdBrs.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\FDCAN\FDCAN_Loopback\FDCAN_Loopback.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\FDCAN\FDCAN_Normal\FDCAN_Normal.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\FLASH\FLASH_DataLog\FLASH_DataLog.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\FLASH\FLASH_OptionBytes\FLASH_OptionBytes.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\GPIO\GPIO_FastToggle\GPIO_FastToggle.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\I2C\I2C_Eeprom24C\I2C_Eeprom24C.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\I2C\I2C_MasterSlave\I2C_MasterSlave.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\IWDG\IWDG_Window\IWDG_Window.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\LPTIM\LPTIM_PwmLse\LPTIM_PwmLse.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\LPTIM\LPTIM_StopWakeup\LPTIM_StopWakeup.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\MPU\MPU_NullPointerGuard\MPU_NullPointerGuard.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\NVIC\NVIC_Priorities\NVIC_Priorities.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\PWR\PWR_Pvd\PWR_Pvd.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\PWR\PWR_StopWakeup\PWR_StopWakeup.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\RCC\RCC_ClockSwitch\RCC_ClockSwitch.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\RNG\RNG_Random\RNG_Random.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\RTC\RTC_Alarm\RTC_Alarm.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\RTC\RTC_TimestampTamper\RTC_TimestampTamper.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\RTC\RTC_WakeupTimer\RTC_WakeupTimer.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\SPI\SPI_DmaLoopback\SPI_DmaLoopback.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\SPI\SPI_FlashJedecId\SPI_FlashJedecId.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\SYSCFG\SYSCFG_InterruptLines\SYSCFG_InterruptLines.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\TIM\TIM_ComplementaryPwm\TIM_ComplementaryPwm.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\TIM\TIM_Encoder\TIM_Encoder.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\TIM\TIM_InputCapture\TIM_InputCapture.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\TIM\TIM_OnePulse\TIM_OnePulse.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\TIM\TIM_OutputCompareToggle\TIM_OutputCompareToggle.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\UCPD\UCPD_SinkAttach\UCPD_SinkAttach.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\USART\USART_AutoBaud\USART_AutoBaud.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\USART\USART_DmaTxRx\USART_DmaTxRx.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\USART\USART_InterruptRing\USART_InterruptRing.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\USART\USART_LpuartLse\USART_LpuartLse.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\USART\USART_Rs485\USART_Rs485.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\VREFBUF\VREFBUF_Reference\VREFBUF_Reference.uvprojx</PathAndName>
+  </project>
+
+  <project>
+    <PathAndName>.\WWDG\WWDG_EarlyWakeup\WWDG_EarlyWakeup.uvprojx</PathAndName>
+  </project>
+
+</ProjectWorkspace>
