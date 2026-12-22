@@ -8,6 +8,14 @@
 /* Library unit: spl_check.h link guard reference is produced here too (CHECK_LEVEL.md 3.2). */
 #define SPL_LIBRARY_BUILD 1
 #include "stm32h7_spi.h"
+#include <stddef.h>
+
+/* 16-bit TXDR / RXDR access (D-06: the access width sets the number of bytes in the FIFO). CMSIS
+ * declares both as uint32_t; *(uint16_t *)&s->TXDR gives -Wstrict-aliasing on Arm GCC -O2 (an
+ * intermediate uintptr_t cast is not enough, GCC tracks the object). The address is built as an
+ * integer from base + offsetof, as eSPL G4 SPI_DR16: same access, no warning. 8-bit access
+ * (character type) is not affected and is unchanged. */
+#define SPI_REG16(s, reg) (*(volatile uint16_t *)((uintptr_t)(s) + offsetof(SPI_TypeDef, reg)))
 
 #define SPI_BITS_MIN 4U
 #define SPI_FTHLV_MAX 16U
@@ -518,7 +526,7 @@ static void Spi_Push(SPI_TypeDef *s, uint32_t bits, uint32_t frame)
     }
     else if (bits <= 16U)
     {
-        *(volatile uint16_t *)&s->TXDR = (uint16_t)frame;
+        SPI_REG16(s, TXDR) = (uint16_t)frame;
     }
     else
     {
@@ -536,7 +544,7 @@ static uint32_t Spi_Pop(SPI_TypeDef *s, uint32_t bits)
     }
     else if (bits <= 16U)
     {
-        v = (uint32_t)*(volatile uint16_t *)&s->RXDR;
+        v = (uint32_t)SPI_REG16(s, RXDR);
     }
     else
     {

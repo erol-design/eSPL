@@ -20,6 +20,8 @@ on a board.
   (it returned PARAM for some valid requests); `FDCAN_Init` refuses to route unmatched frames to a
   Rx FIFO of size 0.
 - USART: the baud divider is the one whose rate is nearest to the request.
+- SPI: 16-bit data register access no longer triggers the Arm GCC strict-aliasing warning
+  (`-Werror` builds failed); the access itself is unchanged.
 
 ## v0.4.0-dev, update (2026-12-17)
 
