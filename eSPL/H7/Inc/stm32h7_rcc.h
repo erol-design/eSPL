@@ -15,6 +15,8 @@
  * SPL_ERR_STATE without writing when the supply is not configured, when VOS (DS12110 Table 112 /
  * Table 137) or FLASH LATENCY/WRHIGHFREQ (RM0433 Table 17) is not enough, and SPL_BUSY during a
  * VOS transition. It never raises VOS or latency itself.
+ * The rule (and the FLASH_SetLatency / PWR_StartVoltageScaling lowering checks) judges the exact clocks: they are
+ * rounded up there, RCC_GetClocks rounds down (2026-12-21, M460-015 propagation).
  *
  * CSS race (RCC_CR read-modify-write): with HSECSSON = 1 an HSE failure between the read and the
  * write is only detected when HSE drives SYSCLK (SWS forced to HSI -> SPL_ERR_HW). Otherwise the
@@ -222,12 +224,22 @@ typedef uint32_t RCC_PeriphId;
 
 /* Level: PARAM[r] STATE[F] HW[r] */
 SPL_Status RCC_StartOsc(RCC_Osc osc);
-/* Code review notes (2026-11-18, documentation only): RCC_StopOsc(RCC_OSC_HSI48) is not refused
- * while the RNG kernel clock is HSI48 (the reset selection; OPEN-I-3, OPEN-RNG-B2): the RNG stops,
- * with clock error detection off RNG_TryRead returns SPL_WOULD_BLOCK forever.
+/* RCC_StopOsc(RCC_OSC_HSI48) refuses (STATE) while hsi48_ck is the kernel clock of a running RNG
+ * (RNGSEL = HSI48, the reset selection; CCL-2 CLK-09, FULL only) or of a running USB OTG core
+ * (USBSEL = HSI48; every level, plain if) and while the CRS counter is enabled (CRS bus clock on
+ * and CRS_CR.CEN; FULL only) (Q-020 1h, header note corrected 2026-12-22: it said "not refused").
+ * At FAST the RNG and CRS checks are compiled out: the RNG stops (with clock error detection off
+ * RNG_TryRead returns SPL_WOULD_BLOCK forever, OPEN-RNG-B2) and the CRS loses its clock.
+ * Q-020 1i: after the clear RCC_StopOsc(HSI / CSI / HSE / HSI48) and RCC_DisablePll1 read the ON
+ * bit back, RCC_StopOsc(LSE) the BDCR.LSEON bit: a bit the hardware kept (the clock is the SYSCLK
+ * or a PLL source, RM0433 8.7.2; backup domain write-protected) is SPL_ERR_HW, every level.
  * RCC_StopOsc(RCC_OSC_LSI) returns SPL_OK although the hardware keeps LSI on while an IWDG runs
  * (RM0433 8.5, hardware or software mode): the IWDG has no status register, so the driver cannot
  * see it (OPEN-WDG-B4). */
+/* Q-020 1e (every level, plain SPL_ERR_STATE without a write): RCC_StopOsc(HSI / CSI / HSE) also
+ * refuses while the oscillator clocks a running QUADSPI, FMC or SPI1/2/3 through per_ck (QSPISEL /
+ * FMCSEL / SPI123SEL = per_ck and CKPERSEL = that oscillator) or a running SPI4/5 / SPI6 directly
+ * (SPI45SEL / SPI6SEL = HSI / CSI / HSE). */
 /* Level: PARAM[r] STATE[F,r] HW[r] */
 SPL_Status RCC_StopOsc(RCC_Osc osc);
 /* Level: PARAM[F,r] */
@@ -262,6 +274,8 @@ SPL_Status RCC_GetCsiCalibration(uint32_t *cal, uint32_t *trim);
 SPL_Status RCC_ConfigPll1(const RCC_Pll1Config *cfg, uint32_t hse_hz);
 /* Level: PARAM[F] STATE[F,r] UNSUPPORTED[r] HW[r] BUSY[r] */
 SPL_Status RCC_EnablePll1(uint32_t hse_hz);
+/* STATE, every level, while PLL1 is on and pll1_q_ck is the kernel clock of a running FDCAN, SDMMC,
+ * QUADSPI, FMC, USB OTG core or SPI1/2/3 (Q-020 1f). */
 /* Level: STATE[F,r] HW[r] */
 SPL_Status RCC_DisablePll1(void);
 /* Level: PARAM[F] */
@@ -439,10 +453,11 @@ SPL_Status RCC_SetAdcKernelSource(RCC_AdcKernelSrc src);
 /* Level: PARAM[F] STATE[F,r] UNSUPPORTED[r] BUSY[r] */
 SPL_Status RCC_GetAdcKernelClock(uint32_t hse_hz, uint32_t *hz);
 
-/* RCC-51. per_ck selector (RCC_D1CCIPR.CKPERSEL: 00 HSI, 01 CSI, 10 HSE, 11 off). PARAM (src > 2), same source -> OK,
- * HW (reserved code 3 selected), STATE (a running ADC clocked by per_ck; the new or the old source not ready: both mux
- * inputs must run), RMW of CKPERSEL with a read-back (HW). Other per_ck consumers are not tracked: the caller keeps them
- * stopped. */
+/* RCC-51. per_ck selector (RCC_D1CCIPR.CKPERSEL: 00 HSI, 01 CSI, 10 HSE, 11 off). PARAM (src > 2),
+ * same source -> OK, HW (reserved code 3 selected), STATE (a running ADC, QUADSPI (QSPISEL =
+ * per_ck), FMC (FMCSEL = per_ck) or SPI1/2/3 (SPI123SEL = per_ck) clocked by per_ck, every level,
+ * Q-020 1g; the new or the old source not ready: both mux inputs must run), RMW of CKPERSEL with a
+ * read-back (HW). */
 typedef enum
 {
     RCC_PERSRC_HSI = 0U,
@@ -550,11 +565,13 @@ SPL_Status RCC_SetUsbKernelSource(RCC_UsbKernelSrc src);
 /* RCC-62. *src = USBSEL (all four codes are valid). PARAM: NULL src. */
 /* Level: PARAM[F] */
 SPL_Status RCC_GetUsbKernelSource(RCC_UsbKernelSrc *src);
-/* RCC_StopOsc(RCC_OSC_HSI48) is not refused while USBSEL = HSI48, the CRS is enabled or the RNG uses it (same note as RNG, OPEN-I-3): the USB
- * core and the CRS lose their clock. */
-/* RCC-63. *hz = the USB OTG kernel clock: 48 MHz (nominal, DS12110) for HSI48 (STATE: HSI48 off / not ready), the PLL1 Q output
- * for pll1_q_ck (integer mode; STATE: PLL1 not ready or Q output off; the value is NOT checked against 48 MHz). STATE: USBSEL =
- * OFF. UNSUPPORTED: pll3_q_ck. PARAM: NULL hz, hse_hz outside the range RCC_GetClocks accepts (PLL1Q only). */
+/* RCC_StopOsc(RCC_OSC_HSI48) refuses (STATE) while USBSEL = HSI48 and an OTG core runs (every
+ * level), the CRS counter is enabled or the RNG runs on it (FULL only); see RCC_StopOsc (Q-020 1h,
+ * 2026-12-22: the old note said "not refused"). */
+/* RCC-63. *hz = the USB OTG kernel clock: 48 MHz (nominal, DS12110) for HSI48 (STATE: HSI48 off /
+ * not ready), the PLL1 Q output for pll1_q_ck (integer mode; STATE: PLL1 not ready or Q output off;
+ * the value is NOT checked against 48 MHz). STATE: USBSEL = OFF. UNSUPPORTED: pll3_q_ck. PARAM:
+ * NULL hz, hse_hz outside the range RCC_GetClocks accepts (PLL1Q only). */
 /* Level: PARAM[F] STATE[F,r] UNSUPPORTED[r] BUSY[r] */
 SPL_Status RCC_GetUsbKernelClock(uint32_t hse_hz, uint32_t *hz);
 

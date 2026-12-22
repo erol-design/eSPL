@@ -386,8 +386,12 @@ SPL_Status FLASH_ClearFlags(uint32_t mask)
 
     /* SR flags are rc_w1: write the mask only, never read-modify-write. */
     FLASH->SR = mask;
+    /* A flag still set is reported, not hidden (Q-020 2b, M460 45669ea3 propagation). */
     /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
-    (void)FLASH->SR;
+    if ((FLASH->SR & mask) != 0U)
+    {
+        return SPL_ERR_HW;
+    }
     return SPL_OK;
 }
 
@@ -423,7 +427,11 @@ SPL_Status FLASH_ClearEcc(void)
     /* ECC flags are rc_w1: write 1 to them, keep the only rw bit (ECCCIE),
      * write 0 to reserved and read-only fields. */
     FLASH->ECCR = (FLASH->ECCR & FLASH_ECCR_ECCIE) | FLASH_ECC_DETECTED | FLASH_ECC_CORRECTED;
+    /* An ECC flag still set (a new error) is reported: no operation gate reads ECCR (Q-020 2b). */
     /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
-    (void)FLASH->ECCR;
+    if ((FLASH->ECCR & (FLASH_ECC_DETECTED | FLASH_ECC_CORRECTED)) != 0U)
+    {
+        return SPL_ERR_HW;
+    }
     return SPL_OK;
 }

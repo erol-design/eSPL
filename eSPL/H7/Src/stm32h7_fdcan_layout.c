@@ -226,12 +226,15 @@ uint32_t FDCAN_BitTimingValid(uint32_t phase, const FDCAN_BitTiming *t)
     return ok;
 }
 
-/* Segments of a bit of n time quanta with the sample point nearest to permille; the result is
- * checked by FDCAN_BitTimingValid. */
+/* Segments of a bit of n time quanta with the sample point nearest to permille that fits the segment limits of the
+ * phase: the rounded split is moved into the limits of seg2 and then of seg1 (M460-001 propagation, WORK_QUEUE Q-007;
+ * before, a data bit of 34..49 tq with a late sample point got seg1 > 32 and the bit length was dropped although a
+ * valid split existed). The result is checked by FDCAN_BitTimingValid. */
 static void Fdcan_Segments(uint32_t phase, uint32_t n, uint32_t permille, FDCAN_BitTiming *t)
 {
     uint32_t seg2_min = (phase == FDCAN_PHASE_NOMINAL) ? FDCAN_NOM_SEG2_MIN : FDCAN_DAT_SEG2_MIN;
     uint32_t seg2_max = (phase == FDCAN_PHASE_NOMINAL) ? FDCAN_NOM_SEG2_MAX : FDCAN_DAT_SEG2_MAX;
+    uint32_t seg1_max = (phase == FDCAN_PHASE_NOMINAL) ? FDCAN_NOM_SEG1_MAX : FDCAN_DAT_SEG1_MAX;
     uint32_t before = (((n * permille) + 500U) / 1000U); /* tq up to and including seg1 */
     uint32_t seg2;
     uint32_t sjw;
@@ -249,6 +252,10 @@ static void Fdcan_Segments(uint32_t phase, uint32_t n, uint32_t permille, FDCAN_
     {
         seg2 = seg2_max;
     }
+    if ((n - 1U - seg2) > seg1_max)
+    {
+        seg2 = n - 1U - seg1_max; /* n <= 1 + seg1_max + seg2_max: seg2 stays within its maximum */
+    }
     t->seg2 = (uint16_t)seg2;
     t->seg1 = (uint16_t)(n - 1U - seg2);
     sjw = (phase == FDCAN_PHASE_NOMINAL) ? (seg2 - 1U) : seg2;
@@ -262,6 +269,9 @@ SPL_Status FDCAN_CalcBitTiming(uint32_t tq_hz, uint32_t bitrate, uint32_t sample
     uint32_t n_min;
     uint32_t presc_max;
     uint32_t n;
+    FDCAN_BitTiming best = {0U, 0U, 0U, 0U};
+    uint32_t best_err = 0U;
+    uint32_t best_n = 1U;
 
     if ((out == NULL) || (phase > FDCAN_PHASE_DATA) || (tq_hz == 0U) || (bitrate == 0U) ||
         (sample_point_permille < 500U) || (sample_point_permille > 950U))
@@ -271,6 +281,8 @@ SPL_Status FDCAN_CalcBitTiming(uint32_t tq_hz, uint32_t bitrate, uint32_t sample
     n_max = (phase == FDCAN_PHASE_NOMINAL) ? FDCAN_NOM_TQ_MAX : FDCAN_DAT_TQ_MAX;
     n_min = (phase == FDCAN_PHASE_NOMINAL) ? FDCAN_NOM_TQ_MIN : FDCAN_DAT_TQ_MIN;
     presc_max = (phase == FDCAN_PHASE_NOMINAL) ? FDCAN_NOM_PRESC_MAX : FDCAN_DAT_PRESC_MAX;
+    /* Every exact bit length is tried; the nearest sample point wins (M460-001 propagation, WORK_QUEUE Q-007), an equal
+     * one keeps the longer bit time (smaller prescaler, found first). */
     for (n = n_max; n >= n_min; n--)
     {
         uint64_t denom = (uint64_t)bitrate * (uint64_t)n;
@@ -282,22 +294,35 @@ SPL_Status FDCAN_CalcBitTiming(uint32_t tq_hz, uint32_t bitrate, uint32_t sample
             if ((presc >= 1U) && (presc <= presc_max))
             {
                 FDCAN_BitTiming t;
+                uint32_t at;
+                uint32_t want;
+                uint32_t err;
 
                 t.prescaler = (uint16_t)presc;
                 Fdcan_Segments(phase, n, sample_point_permille, &t);
-                if (FDCAN_BitTimingValid(phase, &t) != 0U)
+                /* distance of the sample point in 1/1000 tq: |(1 + seg1) x 1000 - permille x n| (both below 2^17) */
+                at = (1U + (uint32_t)t.seg1) * 1000U;
+                want = sample_point_permille * n;
+                err = (at > want) ? (at - want) : (want - at);
+                if ((FDCAN_BitTimingValid(phase, &t) != 0U) &&
+                    ((best.prescaler == 0U) || ((err * best_n) < (best_err * n))))
                 {
-                    *out = t;
-                    if (actual_bitrate != NULL)
-                    {
-                        *actual_bitrate = (uint32_t)(((uint64_t)tq_hz) /
-                                                     ((uint64_t)t.prescaler *
-                                                      (1U + (uint64_t)t.seg1 + (uint64_t)t.seg2)));
-                    }
-                    return SPL_OK;
+                    best = t;
+                    best_err = err;
+                    best_n = n;
                 }
             }
         }
     }
-    return SPL_ERR_PARAM;
+    if (best.prescaler == 0U)
+    {
+        return SPL_ERR_PARAM;
+    }
+    *out = best;
+    if (actual_bitrate != NULL)
+    {
+        *actual_bitrate = (uint32_t)(((uint64_t)tq_hz) /
+                                     ((uint64_t)best.prescaler * (1U + (uint64_t)best.seg1 + (uint64_t)best.seg2)));
+    }
+    return SPL_OK;
 }

@@ -381,12 +381,14 @@ SPL_Status EXTI_ClearPending(uint8_t line)
     if (line < 32U)
     {
         EXTI->PR1 = Exti_Bit(line);
+        /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
+        (void)EXTI->PR1;
     }
     else
     {
         EXTI->PR2 = Exti_Bit(line);
+        /* Read back PR2, the written register (Q-020 6a; METHOD 1.7, issue #23). */
+        (void)EXTI->PR2;
     }
-    /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
-    (void)EXTI->PR1;
     return SPL_OK;
 }

@@ -69,8 +69,9 @@ typedef enum
 /* Level: PARAM[F] */
 SPL_Status PWR_SetBackupAccess(uint8_t enable);
 /* Requests a voltage range; poll PWR_GetVoltageScalingStatus. To range 2: current HCLK must be
- * <= 16 MHz (RCC_GetClocks with hse_hz) and the PLL off (PLLON = 0; configure it after the change,
- * RCC_ConfigPll checks the range-2 limits) -> else STATE. Range 1 has no precondition. */
+ * <= 16 MHz (exact clock from hse_hz, rounded up: 16000000.5 Hz is refused) and the PLL off
+ * (PLLON = 0; configure it after the change, RCC_ConfigPll checks the range-2 limits) -> else
+ * STATE. Range 1 has no precondition. */
 /* Caller: pass the real HSE frequency (hse_hz); poll PWR_GetVoltageScalingStatus
  * (bounded) until ready = 1 before raising HCLK or turning the PLL on. */
 /* Level: PARAM[F] STATE[F] */

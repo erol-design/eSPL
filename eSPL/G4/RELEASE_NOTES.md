@@ -1,5 +1,25 @@
 # eSPL STM32G4 release notes
 
+## v0.18.0 candidate, update (2026-12-22)
+
+Defect fixes; the API is unchanged. Host-tested (FULL and FAST, mutation testing); not yet run
+on a board.
+
+- RCC: `RCC_StopOsc` / `RCC_DisablePll` refuse (`SPL_ERR_STATE`, no write) while the clock is
+  on the MCO pin, on LSCO (LSI) or feeds the CRS (HSI48); `RTC_BackupDomainReset` /
+  `RTC_BackupDomainFullReset` refuse while LSE still clocks a running peripheral or MCO / LSCO.
+- FLASH: `FLASH_ClearFlags` / `FLASH_ClearEcc` read the status back; a flag still set is
+  `SPL_ERR_HW` (was `SPL_OK`).
+- DMA: `DMA_Enable(ch, 1)` reads EN back (`SPL_ERR_HW` when the hardware did not take it, e.g.
+  with a stale transfer error flag at the FAST level); `DMA_Enable(ch, 0)` returns `SPL_BUSY`
+  while EN is still set, as `DMA_DeInit`.
+- EXTI: `EXTI_ClearPending` reads back the register it wrote for lines 32..42.
+- USART: the baud divider is the one whose rate is nearest to the request.
+- HRTIM: `HRTIM_ForceOutput` on output 2 with dead time on returns `SPL_ERR_STATE` (the
+  hardware ignores it); force output 1 instead.
+- RTC: `RTC_GetTimeDate` returns `SPL_ERR_HW` for the forbidden weekday code 0.
+- `Docs/API.md` regenerated.
+
 ## v0.18.0 candidate, update (2026-12-17)
 
 - Fix in the CMSIS startup files: vector table entries that the ST files leave empty or misplace

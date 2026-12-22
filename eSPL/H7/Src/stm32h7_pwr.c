@@ -4,6 +4,7 @@
 #define SPL_LIBRARY_BUILD 1
 #include "stm32h7_pwr.h"
 #include "stm32h7_rcc.h"
+#include "stm32h7_rcc_up.h"
 #include "stm32h7_flash.h"
 #include "stm32h7_dbgmcu.h"
 #include "stm32h7_clk_limits.h"
@@ -145,7 +146,8 @@ static SPL_Status PWR_CheckLower(PWR_Vos t, uint32_t hse_hz)
     uint32_t ws;
     uint32_t code;
     uint32_t vcol = ((RCC->PLLCFGR & RCC_PLLCFGR_PLL1VCOSEL) != 0U) ? 1U : 0U;
-    SPL_Status st = RCC_GetClocks(hse_hz, &c);
+    /* rounded up: "clock <= limit" and the wait states judge the exact clock (M460-015 propagation, Q-014) */
+    SPL_Status st = Rcc_GetClocksUp(hse_hz, &c);
 
     if (st != SPL_OK)
     {

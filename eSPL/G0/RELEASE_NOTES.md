@@ -1,5 +1,22 @@
 # eSPL STM32G0 release notes
 
+## v0.20.0-dev (2026-12-22 update)
+
+Defect fixes; the API is unchanged. Host-tested (FULL and FAST, mutation testing); not yet run
+on a board.
+
+- RCC: `RCC_StopOsc(RCC_OSC_HSI16)` refuses while CEC runs on HSI16 / 488; `RCC_DisablePll`
+  refuses while TIM1 or TIM15 runs on PLLQ. Both returned `SPL_OK` and stopped the clock.
+- RCC / PWR: clock limit and flash wait-state checks use the clock rounded up, so a fraction of
+  a hertz above a limit is no longer accepted.
+- FLASH: `FLASH_ClearFlags` / `FLASH_ClearEcc` read the status back; a flag still set is
+  `SPL_ERR_HW` (was `SPL_OK`).
+- DMA: after a transfer error the channel count is cleared, so a later enable does not restart
+  the old transfer.
+- USART: the baud divider is the one whose rate is nearest to the request.
+- RTC: `RTC_GetTimeDate` returns `SPL_ERR_HW` for the forbidden weekday code 0.
+- New private header `Private/stm32g0_rcc_priv.h`. `Docs/API.md` regenerated.
+
 ## v0.20.0-dev (2026-12-17 update)
 
 - Fix: the RTC alarm and wake-up flag clear functions read the status register back, so the clear

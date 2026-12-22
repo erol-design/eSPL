@@ -54,12 +54,14 @@ extern "C"
     /* Level: PARAM[F,r] STATE[F] */
     SPL_Status DMA_Init(DMA_Channel_TypeDef *ch, const DMA_InitTypeDef *cfg);
     /* enable=1: STATE when CNDTR=0 or (v0.13.4) a stale TC/HT/TE flag of this channel is set
-     * (clear it with DMA_ClearFlags). enable=0 clears CCR.EN only; DMA_DeInit resets the channel.
-     */
+     * (clear it with DMA_ClearFlags). enable=1 reads EN back: 0 -> ERR_HW (the hardware ignores
+     * EN while TEIF is set, at FAST unchecked, or a transfer error cleared it at once; Q-020 7b).
+     * enable=0 clears CCR.EN only and reads it back: still 1 -> BUSY (call again), as
+     * DMA_DeInit; DMA_DeInit resets the channel. */
     /* Caller: enable=1: keep the buffer valid until TC (circular: until the channel is
      * disabled), then enable the peripheral request. enable=0 stops a running transfer:
      * DMA_Remaining tells how many items were not moved. */
-    /* Level: PARAM[F,r] STATE[F] */
+    /* Level: PARAM[F,r] STATE[F] HW[r] BUSY[r] */
     SPL_Status DMA_Enable(DMA_Channel_TypeDef *ch, uint8_t enable);
     /* v0.13.4: EN=0, then CCR (IRQ enables included), CNDTR, CPAR, CMAR = 0 and the channel's
      * flags cleared (IFCR, GIF too). DMAMUX request line is not touched. EN read back after the

@@ -8,6 +8,7 @@
 #include "stm32g0_pwr.h"
 #include "stm32g0_sku.h"
 #include "stm32g0_rcc.h"
+#include "stm32g0_rcc_priv.h"
 
 #define PWR_REV_A 0x1000U
 #define PWR_REV_Z 0x1001U
@@ -35,13 +36,15 @@ SPL_Status PWR_StartVoltageScaling(PWR_RangeTypeDef range, uint32_t hse_hz)
      * FAST. */
     if (range == PWR_RANGE2)
     {
-        RCC_ClocksTypeDef c;
-        const SPL_Status st = RCC_GetClocks(hse_hz, &c);
+        /* HCLK rounded up: the limit judges the exact clock (HSE 32000001 Hz / 2 = 16000000.5 Hz
+         * is above 16 MHz; M460-015 propagation, M460 WORK_QUEUE Q-014). */
+        uint32_t hclk_hz = 0U;
+        const SPL_Status st = STM32G0_RccHclkUp(hse_hz, &hclk_hz);
         if (st != SPL_OK)
         {
             return st;
         }
-        SPL_REQUIRE(c.hclk_hz <= 16000000UL, SPL_ERR_STATE);
+        SPL_REQUIRE(hclk_hz <= 16000000UL, SPL_ERR_STATE);
         SPL_REQUIRE((RCC->CR & RCC_CR_PLLON) == 0U, SPL_ERR_STATE);
     }
 #else

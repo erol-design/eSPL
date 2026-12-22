@@ -442,6 +442,12 @@ SPL_Status RTC_GetTimeDate(RTC_TimeTypeDef *time, RTC_DateTypeDef *date)
             return SPL_WOULD_BLOCK;
         }
     }
+    /* RM0444 30.6.2: WDU = 000 is forbidden (M460-026 propagation, M460 WORK_QUEUE Q-015). A DR
+     * that holds it was not written by RTC_SetDate (weekday 1..7): report it, outputs unchanged. */
+    if ((dr & RTC_DR_WDU_Msk) == 0U)
+    {
+        return SPL_ERR_HW;
+    }
 
     time->hours = Rtc_FromBcd(tr, RTC_TR_HT_Msk, RTC_TR_HT_Pos, RTC_TR_HU_Msk, RTC_TR_HU_Pos);
     time->minutes = Rtc_FromBcd(tr, RTC_TR_MNT_Msk, RTC_TR_MNT_Pos, RTC_TR_MNU_Msk, RTC_TR_MNU_Pos);

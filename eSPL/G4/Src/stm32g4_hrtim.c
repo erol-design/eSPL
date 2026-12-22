@@ -351,6 +351,13 @@ SPL_Status HRTIM_ForceOutput(uint32_t timer, uint32_t output, uint8_t active)
     }
     else
     {
+        /* RM0440 28.3.4 Deadtime: with DTEN = 1 both outputs come from the output 1 reference
+         * and SETx2R / RSTx2R are not significant; forcing output 2 alone would report OK and
+         * change nothing (M460-011 propagation, WORK_QUEUE Q-012). Force output 1 instead. */
+        if ((t->OUTxR & HRTIM_OUTR_DTEN) != 0U)
+        {
+            return SPL_ERR_STATE;
+        }
         reg = (active != 0U) ? &t->SETx2R : &t->RSTx2R;
     }
     /* The source bits are kept; SST/SRT is the only trigger in the register. */

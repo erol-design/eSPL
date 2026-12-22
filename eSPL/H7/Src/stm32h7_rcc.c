@@ -8,6 +8,7 @@
 #include "stm32h7_dbgmcu.h"
 #include "stm32h7_clk_limits.h"
 #include "stm32h7_usart_kernel.h"
+#include "stm32h7_rcc_up.h"
 #include "stm32h7_hrtim_run.h"
 #include "stm32h7_fdcan_run.h"
 #include "stm32h7_adc_run.h"
@@ -238,9 +239,16 @@ static SPL_Status RCC_SourceHz(uint32_t src, uint32_t cr, uint32_t hse_hz, uint3
     return SPL_OK;
 }
 
-/* PLL1 P (use_q = 0) or Q (use_q = 1) output of an image (integer mode only). */
-static SPL_Status RCC_Pll1Sel(const RCC_Image *r, uint32_t hse_hz, uint32_t chk_divf, uint32_t use_q,
-                              uint32_t *p_hz)
+/* a / b, rounded down (up = 0) or up (up = 1); b > 0. Chained round-up divisions give the round-up of the exact
+ * quotient (ceil(ceil(x / a) / b) = ceil(x / (a b))), so limit checks on up-rounded clocks are exact (M460-015). */
+static uint64_t RCC_Quot(uint64_t a, uint64_t b, uint32_t up)
+{
+    return (up != 0U) ? ((a / b) + (((a % b) != 0U) ? 1U : 0U)) : (a / b);
+}
+
+/* PLL1 P (use_q = 0) or Q (use_q = 1) output of an image (integer mode only); up: round the output up. */
+static SPL_Status RCC_Pll1Calc(const RCC_Image *r, uint32_t hse_hz, uint32_t chk_divf, uint32_t use_q, uint32_t up,
+                               uint32_t *p_hz)
 {
     uint32_t src = r->pllckselr & RCC_PLLCKSELR_PLLSRC;
     uint32_t m = (r->pllckselr & RCC_PLLCKSELR_DIVM1) >> RCC_PLLCKSELR_DIVM1_Pos;
@@ -266,7 +274,7 @@ static SPL_Status RCC_Pll1Sel(const RCC_Image *r, uint32_t hse_hz, uint32_t chk_
     {
         return st;
     }
-    q = ((uint64_t)src_hz * n) / ((uint64_t)m * p);
+    q = RCC_Quot((uint64_t)src_hz * n, (uint64_t)m * p, up);
     /* CCL-2 CC-10: register field extremes (for example 48 MHz, m = 1, n = 512, p = 1) exceed 32
      * bits; saturate so every limit check downstream rejects the value instead of seeing a
      * wrapped one. */
@@ -274,15 +282,17 @@ static SPL_Status RCC_Pll1Sel(const RCC_Image *r, uint32_t hse_hz, uint32_t chk_
     return SPL_OK;
 }
 
-/* PLL1 P output of an image (integer mode only). */
-static SPL_Status RCC_Pll1Out(const RCC_Image *r, uint32_t hse_hz, uint32_t chk_divf,
+/* PLL1 P (use_q = 0) or Q (use_q = 1) output of an image, rounded down. */
+static SPL_Status RCC_Pll1Sel(const RCC_Image *r, uint32_t hse_hz, uint32_t chk_divf, uint32_t use_q,
                               uint32_t *p_hz)
 {
-    return RCC_Pll1Sel(r, hse_hz, chk_divf, 0U, p_hz);
+    return RCC_Pll1Calc(r, hse_hz, chk_divf, use_q, 0U, p_hz);
 }
 
-/* Clock tree of an image with system clock switch code sw (RM0433 Figure 49, Table 57). */
-static SPL_Status RCC_Calc(const RCC_Image *r, uint32_t sw, uint32_t hse_hz, uint32_t chk_divf,
+/* Clock tree of an image with system clock switch code sw (RM0433 Figure 49, Table 57). up = 0: every clock rounded
+ * down (RCC_GetClocks); up = 1: every clock rounded up, so a "<= limit" check and FLASH_CalcLatency judge the exact
+ * frequency (M460-015 propagation, WORK_QUEUE Q-014; before, a clock a fraction of 1 Hz above a limit passed). */
+static SPL_Status RCC_Calc(const RCC_Image *r, uint32_t sw, uint32_t hse_hz, uint32_t chk_divf, uint32_t up,
                            RCC_ClocksTypeDef *c)
 {
     uint32_t pll = 0U;
@@ -298,7 +308,7 @@ static SPL_Status RCC_Calc(const RCC_Image *r, uint32_t sw, uint32_t hse_hz, uin
     }
     if (((r->cr & RCC_CR_PLL1ON) != 0U) || (sw == RCC_SW_PLL1))
     {
-        st = RCC_Pll1Out(r, hse_hz, chk_divf, &pll);
+        st = RCC_Pll1Calc(r, hse_hz, chk_divf, 0U, up, &pll);
         if (st != SPL_OK)
         {
             return st;
@@ -317,14 +327,15 @@ static SPL_Status RCC_Calc(const RCC_Image *r, uint32_t sw, uint32_t hse_hz, uin
         }
     }
     c->sysclk_hz = sys;
-    c->cpu_hz = sys / RCC_DivAhb((r->d1cfgr & RCC_D1CFGR_D1CPRE) >> RCC_D1CFGR_D1CPRE_Pos);
-    c->hclk_hz = c->cpu_hz / RCC_DivAhb((r->d1cfgr & RCC_D1CFGR_HPRE) >> RCC_D1CFGR_HPRE_Pos);
-    c->pclk3_hz = c->hclk_hz / RCC_DivApb((r->d1cfgr & RCC_D1CFGR_D1PPRE) >> RCC_D1CFGR_D1PPRE_Pos);
+    c->cpu_hz = (uint32_t)RCC_Quot(sys, RCC_DivAhb((r->d1cfgr & RCC_D1CFGR_D1CPRE) >> RCC_D1CFGR_D1CPRE_Pos), up);
+    c->hclk_hz = (uint32_t)RCC_Quot(c->cpu_hz, RCC_DivAhb((r->d1cfgr & RCC_D1CFGR_HPRE) >> RCC_D1CFGR_HPRE_Pos), up);
+    c->pclk3_hz =
+        (uint32_t)RCC_Quot(c->hclk_hz, RCC_DivApb((r->d1cfgr & RCC_D1CFGR_D1PPRE) >> RCC_D1CFGR_D1PPRE_Pos), up);
     pre1 = RCC_DivApb((r->d2cfgr & RCC_D2CFGR_D2PPRE1) >> RCC_D2CFGR_D2PPRE1_Pos);
     pre2 = RCC_DivApb((r->d2cfgr & RCC_D2CFGR_D2PPRE2) >> RCC_D2CFGR_D2PPRE2_Pos);
-    c->pclk1_hz = c->hclk_hz / pre1;
-    c->pclk2_hz = c->hclk_hz / pre2;
-    c->pclk4_hz = c->hclk_hz / RCC_DivApb((r->d3cfgr & RCC_D3CFGR_D3PPRE) >> RCC_D3CFGR_D3PPRE_Pos);
+    c->pclk1_hz = (uint32_t)RCC_Quot(c->hclk_hz, pre1, up);
+    c->pclk2_hz = (uint32_t)RCC_Quot(c->hclk_hz, pre2, up);
+    c->pclk4_hz = (uint32_t)RCC_Quot(c->hclk_hz, RCC_DivApb((r->d3cfgr & RCC_D3CFGR_D3PPRE) >> RCC_D3CFGR_D3PPRE_Pos), up);
     /* Table 57: TIMPRE = 0 -> hclk if prescaler <= 2 else 2 x pclk; TIMPRE = 1 -> hclk if <= 4
      * else 4 x pclk. */
     c->tim_apb1_hz = (pre1 <= ((timpre != 0U) ? 4U : 2U))
@@ -456,6 +467,24 @@ static SPL_Status RCC_WriteCr(uint32_t clear, uint32_t set)
     return SPL_OK;
 }
 
+/* Q-020 1i (M460 e11c163c propagation): clears an oscillator / PLL ON bit and reads it back. A bit
+ * the hardware keeps set (RM0433 8.7.2: HSION, CSION, HSEON, PLL1ON cannot be cleared while the
+ * clock is the SYSCLK or feeds it) is SPL_ERR_HW, every level. */
+static SPL_Status RCC_ClearOn(uint32_t onbit)
+{
+    SPL_Status st = RCC_WriteCr(onbit, 0U);
+
+    if (st != SPL_OK)
+    {
+        return st;
+    }
+    if ((RCC->CR & onbit) != 0U)
+    {
+        return SPL_ERR_HW;
+    }
+    return SPL_OK;
+}
+
 /* RCC_BDCR byte 0 only: RTCSEL (byte 1) is write-once and never touched (RCC-A7). */
 static void RCC_WriteBdcrByte0(uint32_t value)
 {
@@ -582,6 +611,10 @@ SPL_Status RCC_StartOsc(RCC_Osc osc)
     case RCC_OSC_LSE:
         SPL_REQUIRE((PWR->CR1 & PWR_CR1_DBP) != 0U, SPL_ERR_STATE);
         RCC_WriteBdcrByte0((RCC->BDCR & RCC_BDCR_BYTE0_KEEP) | RCC_BDCR_LSEON);
+        if ((RCC->BDCR & RCC_BDCR_LSEON) == 0U)
+        {
+            return SPL_ERR_HW; /* LSEON not taken (backup domain write-protected, DBP = 0) */
+        }
         return SPL_OK;
     default:
         return SPL_ERR_PARAM;
@@ -877,6 +910,11 @@ static uint32_t RCC_DividerHitsTimers(const RCC_Image *o, const RCC_Image *n)
 
 static uint32_t RCC_RngRunning(void); /* defined with the RNG kernel clock code below */
 static uint32_t RCC_AdcPerUses(uint32_t persrc); /* defined with the ADC kernel clock code below */
+/* Q-020 1e / 1g: defined after the SPI kernel clock code */
+static uint32_t RCC_PerCkUsers(void);
+static uint32_t RCC_OscKerUses(uint32_t persrc, uint32_t spisrc);
+static uint32_t RCC_Pll1qUsers(void); /* Q-020 1f: defined after the SPI kernel clock code */
+static uint32_t RCC_Hsi48Users(void); /* Q-020 1h: defined after the USB kernel clock code */
 
 SPL_Status RCC_StopOsc(RCC_Osc osc)
 {
@@ -902,6 +940,10 @@ SPL_Status RCC_StopOsc(RCC_Osc osc)
         {
             return SPL_ERR_STATE; /* HSI is per_ck of a running ADC */
         }
+        if (RCC_OscKerUses((uint32_t)RCC_PERSRC_HSI, (uint32_t)RCC_SPIKSRC_HSI) != 0U)
+        {
+            return SPL_ERR_STATE; /* Q-020 1e: HSI clocks a running QUADSPI / FMC / SPI */
+        }
         break;
     case RCC_OSC_CSI:
         code = RCC_SW_CSI;
@@ -911,6 +953,10 @@ SPL_Status RCC_StopOsc(RCC_Osc osc)
         if (RCC_AdcPerUses((uint32_t)RCC_PERSRC_CSI) != 0U)
         {
             return SPL_ERR_STATE; /* CSI is per_ck of a running ADC */
+        }
+        if (RCC_OscKerUses((uint32_t)RCC_PERSRC_CSI, (uint32_t)RCC_SPIKSRC_CSI) != 0U)
+        {
+            return SPL_ERR_STATE; /* Q-020 1e: CSI clocks a running QUADSPI / FMC / SPI */
         }
         /* CCL-2 CLK-09: the I/O compensation cell runs from CSI (SYSCFG_CCCSR.EN, RM0433 11.3.11);
          * the SYSCFG registers are read only with the SYSCFG bus clock on. */
@@ -933,6 +979,10 @@ SPL_Status RCC_StopOsc(RCC_Osc osc)
         {
             return SPL_ERR_STATE; /* HSE is per_ck of a running ADC */
         }
+        if (RCC_OscKerUses((uint32_t)RCC_PERSRC_HSE, (uint32_t)RCC_SPIKSRC_HSE) != 0U)
+        {
+            return SPL_ERR_STATE; /* Q-020 1e: HSE clocks a running QUADSPI / FMC / SPI */
+        }
         break;
     case RCC_OSC_HSI48:
         /* CCL-2 CLK-09 / OPEN-I-3: HSI48 is the RNG kernel clock (the only selectable one) while
@@ -941,7 +991,16 @@ SPL_Status RCC_StopOsc(RCC_Osc osc)
                       (((RCC->D2CCIP2R & RCC_D2CCIP2R_RNGSEL_Msk) >> RCC_D2CCIP2R_RNGSEL_Pos) ==
                        (uint32_t)RCC_RNGSRC_HSI48)),
                     SPL_ERR_STATE);
-        return RCC_WriteCr(RCC_CR_HSI48ON, 0U);
+        if (RCC_Hsi48Users() != 0U)
+        {
+            return SPL_ERR_STATE; /* Q-020 1h: hsi48_ck clocks a running USB OTG core */
+        }
+        /* Q-020 1h: the CRS counts on hsi48_ck and trims it (RM0433 9.3); CR read with its bus
+         * clock on */
+        SPL_REQUIRE(
+            !(((RCC->APB1HENR & RCC_APB1HENR_CRSEN) != 0U) && ((CRS->CR & CRS_CR_CEN) != 0U)),
+            SPL_ERR_STATE);
+        return RCC_ClearOn(RCC_CR_HSI48ON);
     case RCC_OSC_LSI:
         SPL_REQUIRE(!((rtcen != 0U) && (rtcsel == 2U)), SPL_ERR_STATE);
         SPL_REQUIRE(RCC_LptimKerUses(LPKER_LSI) == 0U,
@@ -956,6 +1015,10 @@ SPL_Status RCC_StopOsc(RCC_Osc osc)
         SPL_REQUIRE(RCC_LseConsumers() == 0U,
                     SPL_ERR_STATE); /* RCCK-4 / RCC-43: LSE is a USART or LPTIM kernel clock */
         RCC_WriteBdcrByte0(bdcr & RCC_BDCR_BYTE0_KEEP);
+        if ((RCC->BDCR & RCC_BDCR_LSEON) != 0U)
+        {
+            return SPL_ERR_HW; /* Q-020 1i: LSEON kept (backup domain write-protected, DBP = 0) */
+        }
         return SPL_OK;
     default:
         return SPL_ERR_PARAM;
@@ -964,7 +1027,7 @@ SPL_Status RCC_StopOsc(RCC_Osc osc)
     SPL_REQUIRE(sws != code, SPL_ERR_STATE);
     SPL_REQUIRE(sw != code, SPL_ERR_STATE);
     SPL_REQUIRE(!((pllsrc == code) && (anypll != 0U)), SPL_ERR_STATE);
-    return RCC_WriteCr(onbit, 0U);
+    return RCC_ClearOn(onbit);
 }
 
 SPL_Status RCC_GetOscReady(RCC_Osc osc, uint32_t *ready)
@@ -1062,13 +1125,13 @@ SPL_Status RCC_SetHsiDiv(uint32_t div, uint32_t hse_hz)
                 SPL_ERR_STATE); /* RCCK-5: running USART kernel clock would change */
     if (RCC_Sws(r.cfgr) == RCC_SW_HSI)
     {
-        st = RCC_Calc(&r, RCC_SW_HSI, hse_hz, 1U, &o);
+        st = RCC_Calc(&r, RCC_SW_HSI, hse_hz, 1U, 1U, &o);
         if (st != SPL_OK)
         {
             return st;
         }
         r.cr = (r.cr & ~RCC_CR_HSIDIV) | (code << RCC_CR_HSIDIV_Pos) | RCC_CR_HSIDIVF;
-        st = RCC_Calc(&r, RCC_SW_HSI, hse_hz, 0U, &n);
+        st = RCC_Calc(&r, RCC_SW_HSI, hse_hz, 0U, 1U, &n);
         if (st != SPL_OK)
         {
             return st;
@@ -1292,7 +1355,12 @@ SPL_Status RCC_DisablePll1(void)
     {
         return SPL_ERR_STATE; /* PLL1_Q is the kernel clock of a running FDCAN */
     }
-    return RCC_WriteCr(RCC_CR_PLL1ON, 0U);
+    if (((RCC->CR & RCC_CR_PLL1ON) != 0U) && (RCC_Pll1qUsers() != 0U))
+    {
+        return SPL_ERR_STATE; /* Q-020 1f: PLL1_Q clocks a running SDMMC / QUADSPI / FMC / USB /
+                                 SPI123 */
+    }
+    return RCC_ClearOn(RCC_CR_PLL1ON);
 }
 
 SPL_Status RCC_GetPll1Ready(uint32_t *ready)
@@ -1347,12 +1415,12 @@ SPL_Status RCC_SetSysclkSource(RCC_SysclkSrc src, uint32_t hse_hz)
     {
         return SPL_ERR_STATE; /* U-16 / U-3: the clock of a running timer, HRTIM, FDCAN or ADC would change */
     }
-    st = RCC_Calc(&r, RCC_Sws(r.cfgr), hse_hz, 1U, &o);
+    st = RCC_Calc(&r, RCC_Sws(r.cfgr), hse_hz, 1U, 1U, &o);
     if (st != SPL_OK)
     {
         return st;
     }
-    st = RCC_Calc(&r, (uint32_t)src, hse_hz, 1U, &n);
+    st = RCC_Calc(&r, (uint32_t)src, hse_hz, 1U, 1U, &n);
     if (st != SPL_OK)
     {
         return st;
@@ -1454,12 +1522,12 @@ static SPL_Status RCC_SetDividerReg(volatile uint32_t *reg, uint32_t value, uint
     {
         return SPL_ERR_STATE; /* U-16 / U-3: the clock of a running timer or HRTIM would change */
     }
-    st = RCC_Calc(&r, sws, hse_hz, 1U, &o);
+    st = RCC_Calc(&r, sws, hse_hz, 1U, 1U, &o);
     if (st != SPL_OK)
     {
         return st;
     }
-    st = RCC_Calc(&nr, sws, hse_hz, 1U, &n);
+    st = RCC_Calc(&nr, sws, hse_hz, 1U, 1U, &n);
     if (st != SPL_OK)
     {
         return st;
@@ -1526,7 +1594,22 @@ SPL_Status RCC_GetClocks(uint32_t hse_hz, RCC_ClocksTypeDef *c)
     {
         return st;
     }
-    return RCC_Calc(&r, RCC_Sws(r.cfgr), hse_hz, 1U, c);
+    return RCC_Calc(&r, RCC_Sws(r.cfgr), hse_hz, 1U, 0U, c);
+}
+
+/* Private/stm32h7_rcc_up.h: RCC_GetClocks with every clock rounded up, for the FLASH and PWR limit checks. */
+SPL_Status Rcc_GetClocksUp(uint32_t hse_hz, RCC_ClocksTypeDef *c)
+{
+    RCC_Image r;
+    SPL_Status st;
+
+    RCC_ReadImage(&r);
+    st = RCC_CheckHseHz(hse_hz, r.cr);
+    if (st != SPL_OK)
+    {
+        return st;
+    }
+    return RCC_Calc(&r, RCC_Sws(r.cfgr), hse_hz, 1U, 1U, c);
 }
 
 static volatile uint32_t *RCC_Enr(uint32_t bus)
@@ -2238,6 +2321,10 @@ SPL_Status RCC_SetPerKernelSource(RCC_PerKernelSrc src)
     if ((Adc_Running() != 0U) && (RCC_AdcSel() == (uint32_t)RCC_ADCSRC_PER))
     {
         return SPL_ERR_STATE; /* the kernel clock of a running ADC would change */
+    }
+    if (RCC_PerCkUsers() != 0U)
+    {
+        return SPL_ERR_STATE; /* Q-020 1g: kernel clock of a running QUADSPI / FMC / SPI123 */
     }
     SPL_REQUIRE(RCC_PerSrcPresent(s) != 0U, SPL_ERR_STATE);
     SPL_REQUIRE(RCC_PerSrcPresent(cur) != 0U, SPL_ERR_STATE);
@@ -3212,4 +3299,89 @@ SPL_Status RCC_GetSpiKernelClock(const SPI_TypeDef *instance, uint32_t hse_hz, u
     }
     *hz = v;
     return SPL_OK;
+}
+
+/* Q-020 1e / 1g (M460 e11c163c propagation): 1 when a running QUADSPI (QSPISEL = per_ck), FMC
+ * (FMCSEL = per_ck) or SPI group (SPI123SEL = per_ck) takes its kernel clock from per_ck
+ * (RM0433 8.7.19 / 8.7.20). The ADC is checked apart. */
+static uint32_t RCC_PerCkUsers(void)
+{
+    uint32_t use = 0U;
+    uint32_t g;
+
+    if ((RCC_QspiSel() == (uint32_t)RCC_QSPISRC_PER) && (Quadspi_Running() != 0U))
+    {
+        use = 1U;
+    }
+    if ((RCC_FmcSel() == (uint32_t)RCC_FMCSRC_PER) && (Fmc_Running() != 0U))
+    {
+        use = 1U;
+    }
+    for (g = 0U; g < RCC_SPIKER_NGROUP; g++)
+    {
+        if ((RCC_SpiSrcOfCode(g, RCC_SpiSel(g)) == (uint32_t)RCC_SPIKSRC_PER) &&
+            (Spi_GroupRunning(g) != 0U))
+        {
+            use = 1U;
+        }
+    }
+    return use;
+}
+
+/* Q-020 1e: 1 when the oscillator (persrc = its CKPERSEL code, spisrc = its RCC_SpiKernelSrc)
+ * clocks a running QUADSPI / FMC / SPI123 through per_ck, or a running SPI45 / SPI6 directly
+ * (SPI45SEL / SPI6SEL = HSI / CSI / HSE, RM0433 8.7.20 / 8.7.22). */
+static uint32_t RCC_OscKerUses(uint32_t persrc, uint32_t spisrc)
+{
+    uint32_t use = ((RCC_PerSel() == persrc) && (RCC_PerCkUsers() != 0U)) ? 1U : 0U;
+    uint32_t g;
+
+    for (g = 0U; g < RCC_SPIKER_NGROUP; g++)
+    {
+        if ((RCC_SpiSrcOfCode(g, RCC_SpiSel(g)) == spisrc) && (Spi_GroupRunning(g) != 0U))
+        {
+            use = 1U;
+        }
+    }
+    return use;
+}
+
+/* Q-020 1f (M460 e11c163c propagation): 1 when pll1_q_ck is the kernel clock of a running SDMMC
+ * (SDMMCSEL, both instances), QUADSPI (QSPISEL), FMC (FMCSEL), USB OTG core (USBSEL) or SPI group
+ * SPI1/2/3 (SPI123SEL = pll1_q_ck, its reset code); RM0433 8.7.19 / 8.7.20 / 8.7.21. FDCAN and
+ * HRTIM are checked apart. */
+static uint32_t RCC_Pll1qUsers(void)
+{
+    uint32_t use = 0U;
+
+    if ((RCC_SdmmcSel() == (uint32_t)RCC_SDMMCSRC_PLL1Q) &&
+        ((Sdmmc1_Running() != 0U) || (Sdmmc2_Running() != 0U)))
+    {
+        use = 1U;
+    }
+    if ((RCC_QspiSel() == (uint32_t)RCC_QSPISRC_PLL1Q) && (Quadspi_Running() != 0U))
+    {
+        use = 1U;
+    }
+    if ((RCC_FmcSel() == (uint32_t)RCC_FMCSRC_PLL1Q) && (Fmc_Running() != 0U))
+    {
+        use = 1U;
+    }
+    if ((RCC_UsbSel() == (uint32_t)RCC_USBSRC_PLL1Q) && (Usb_Running() != 0U))
+    {
+        use = 1U;
+    }
+    if ((RCC_SpiSrcOfCode(0U, RCC_SpiSel(0U)) == (uint32_t)RCC_SPIKSRC_PLL1Q) &&
+        (Spi_GroupRunning(0U) != 0U))
+    {
+        use = 1U;
+    }
+    return use;
+}
+
+/* Q-020 1h (M460 e11c163c propagation): 1 when hsi48_ck is the kernel clock of a running USB OTG
+ * core (USBSEL = HSI48, RM0433 8.7.21). */
+static uint32_t RCC_Hsi48Users(void)
+{
+    return ((RCC_UsbSel() == (uint32_t)RCC_USBSRC_HSI48) && (Usb_Running() != 0U)) ? 1U : 0U;
 }

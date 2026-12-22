@@ -108,7 +108,8 @@ SPL_Status FDCAN_SetDataTiming(FDCAN_GlobalTypeDef *can, const FDCAN_DataTiming 
  * stays in CONFIG; start it with FDCAN_LeaveInit. PARAM: NULL, a timing outside its limits, an enum above
  * its range, brs without fd, a plan that does not describe a valid request or that overlaps the sections
  * the OTHER instance has in its registers (its Rx buffer count is not stored by the hardware, so only
- * its Rx buffer start is compared), plan words outside 2560. STATE: INIT = 0; bus clock off; CCU not
+ * its Rx buffer start is compared), plan words outside 2560, nonmatch_std / nonmatch_ext routed into an Rx FIFO the
+ * plan has with 0 elements (the frames would be lost without a flag). STATE: INIT = 0; bus clock off; CCU not
  * bypassed. BUSY: TXBRP != 0. HW: ENDN mismatch or a register that does not read back. */
 /* Level: PARAM[F] STATE[F] HW[r] BUSY[r] */
 SPL_Status FDCAN_Init(FDCAN_GlobalTypeDef *can, const FDCAN_RamPlanEntry *plan,

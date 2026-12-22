@@ -46,9 +46,25 @@ static uint32_t Usart_NineBits(uint32_t cr1)
     return ((cr1 & (USART_CR1_M0 | USART_CR1_M1 | USART_CR1_PCE)) == USART_CR1_M0) ? 1U : 0U;
 }
 
-static uint64_t Usart_DivRound(uint64_t num, uint64_t den)
+/* Divider d whose rate num / d is nearest to den (M460-002 propagation, M460 WORK_QUEUE Q-008): of
+ * the two dividers next to num / den the one with the smaller |num / d - den|, compared without
+ * division as |num - den * d| / d; an equal error keeps the smaller divider. Rounding num / den is
+ * not always the nearer rate (16.49 -> 16 gives 3.06 %, 17 gives 3.00 %). The result may be outside
+ * the divider range: the caller rejects it, it is not clamped (no baud tolerance here, a clamp would
+ * hide any error). den != 0; num, den < 2^41, so the products fit in 64 bits. */
+static uint64_t Usart_NearestDiv(uint64_t num, uint64_t den)
 {
-    return (num + (den / 2U)) / den;
+    const uint64_t lo_div = num / den;
+    const uint64_t hi_div = lo_div + 1U;
+    const uint64_t lo_err = num - (den * lo_div); /* rate of lo_div: den + lo_err / lo_div */
+    const uint64_t hi_err = (den * hi_div) - num; /* rate of hi_div: den - hi_err / hi_div */
+    uint64_t div = hi_div;
+
+    if ((lo_div != 0U) && ((lo_err * hi_div) <= (hi_err * lo_div)))
+    {
+        div = lo_div;
+    }
+    return div;
 }
 
 /* BRR for cfg (already range-checked); 0 when the baud rate is not reachable. */
@@ -66,7 +82,7 @@ static uint32_t Usart_ComputeBrr(uint32_t lp, const USART_InitExTypeDef *cfg)
         {
             return 0U;
         }
-        div = Usart_DivRound(f * 256U, den);
+        div = Usart_NearestDiv(f * 256U, den);
         if ((div < LPUART_BRR_MIN) || (div > LPUART_BRR_MAX))
         {
             return 0U;
@@ -81,15 +97,15 @@ static uint32_t Usart_ComputeBrr(uint32_t lp, const USART_InitExTypeDef *cfg)
     if (cfg->oversampling == USART_OVERSAMPLING_8)
     {
         /* RM0433 48.5.7: BRR[15:4] = USARTDIV[15:4], BRR[3] = 0, BRR[2:0] = USARTDIV[3:0] >> 1U;
-         * USARTDIV[0] is lost: USARTDIV = 2 round(f / baud). */
-        div = 2U * Usart_DivRound(f, den);
+         * USARTDIV[0] is lost: USARTDIV = 2 k, k the nearest-rate divider of f / baud. */
+        div = 2U * Usart_NearestDiv(f, den);
         if ((div < USART_BRR_MIN) || (div > 0xFFFFU))
         {
             return 0U;
         }
         return (uint32_t)((div & 0xFFF0U) | ((div & 0x000FU) >> 1U));
     }
-    div = Usart_DivRound(f, den);
+    div = Usart_NearestDiv(f, den);
     if ((div < USART_BRR_MIN) || (div > 0xFFFFU))
     {
         return 0U;

@@ -78,7 +78,9 @@ extern "C"
     } FLASH_EccTypeDef;
 
     /* Wait states required for hclk_hz in the given range (pure calculation). */
-    /* Caller: pass the VCORE range actually set in PWR (not read here). */
+    /* Caller: pass the VCORE range actually set in PWR (not read here) and HCLK rounded up to a
+     * whole Hz: RCC_GetClocks truncates a fractional PLL / HPRE result, which at a table limit
+     * gives one wait state too few (M460-015 lesson, WORK_QUEUE Q-014). */
     /* Level: PARAM[F,r] */
     SPL_Status FLASH_CalcLatency(uint32_t hclk_hz, FLASH_RangeTypeDef range, uint32_t *latency);
     /* Program ACR.LATENCY (0..15) and verify by read-back (ERR_HW on mismatch). */
@@ -154,9 +156,10 @@ extern "C"
     /* Caller: none beyond the file-header duties. */
     /* Level: PARAM[F] */
     SPL_Status FLASH_GetFlags(uint32_t *flags);
-    /* W1C clear of a non-empty subset of FLASH_SR_CLEARABLE. */
+    /* W1C clear of a non-empty subset of FLASH_SR_CLEARABLE; SR read back: ERR_HW when a
+     * flag of mask is still set (raised again, Q-020 2b). */
     /* Caller: diagnose the error flags (FLASH_GetFlags) before clearing them. */
-    /* Level: PARAM[F] */
+    /* Level: PARAM[F] HW[r] */
     SPL_Status FLASH_ClearFlags(uint32_t mask);
 
     /* v0.13.4 (issue #12): ECC diagnosis. A double error (ECCD) raises the NMI; the CMSIS
@@ -169,8 +172,9 @@ extern "C"
      * interrupted program / erase erase the page(s) again before trusting ECCR (errata above). */
     /* Level: PARAM[F] */
     SPL_Status FLASH_GetEcc(FLASH_EccTypeDef *ecc);
-    /* Caller: read FLASH_GetEcc first: the clear loses the latched address. */
-    /* Level: - */
+    /* ECCR read back: ERR_HW when an ECC flag is still set (a new error latched, Q-020 2b).
+     * Caller: read FLASH_GetEcc first: the clear loses the latched address. */
+    /* Level: HW[r] */
     SPL_Status FLASH_ClearEcc(void);
 
 #ifdef __cplusplus

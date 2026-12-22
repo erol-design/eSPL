@@ -6,6 +6,7 @@
 #define SPL_LIBRARY_BUILD 1
 #include "stm32h7_flash.h"
 #include "stm32h7_rcc.h"
+#include "stm32h7_rcc_up.h"
 
 #define FLASH_MHZ(x) ((uint32_t)(x) * 1000000U)
 #define FLASH_LATENCY_MAX 7U
@@ -102,6 +103,16 @@ static uint32_t Flash_SrRd(FLASH_Bank bank)
 {
     return *Flash_Sr(bank);
 }
+
+/* Q-020 2c: the clear APIs compare the read-back SRx with the CCRx mask they wrote; every CLR bit
+ * sits at the position of its SR flag (RM0433 4.9.5 FLASH_SR / 4.9.6 FLASH_CCR). */
+#if (FLASH_CCR_CLR_EOP != FLASH_SR_EOP) || (FLASH_CCR_CLR_WRPERR != FLASH_SR_WRPERR) ||            \
+    (FLASH_CCR_CLR_PGSERR != FLASH_SR_PGSERR) || (FLASH_CCR_CLR_STRBERR != FLASH_SR_STRBERR) ||    \
+    (FLASH_CCR_CLR_INCERR != FLASH_SR_INCERR) || (FLASH_CCR_CLR_OPERR != FLASH_SR_OPERR) ||        \
+    (FLASH_CCR_CLR_RDPERR != FLASH_SR_RDPERR) || (FLASH_CCR_CLR_RDSERR != FLASH_SR_RDSERR) ||      \
+    (FLASH_CCR_CLR_SNECCERR != FLASH_SR_SNECCERR) || (FLASH_CCR_CLR_DBECCERR != FLASH_SR_DBECCERR)
+#error "FLASH_CCR CLR bits must sit at the FLASH_SR flag positions"
+#endif
 
 /* 1 / 2 = user flash window of address (bank 1 / bank 2), 0 = outside both 1 MB windows. */
 static uint32_t Flash_Window(uint32_t address)
@@ -254,8 +265,9 @@ SPL_Status FLASH_SetLatency(uint32_t latency, uint32_t wrhighfreq, uint32_t hse_
     cur_wrhf = (value & FLASH_ACR_WRHIGHFREQ) >> FLASH_ACR_WRHIGHFREQ_Pos;
     if ((latency < cur_lat) || (wrhighfreq < cur_wrhf))
     {
-        /* Lowering: must still cover the current AXI clock at the current scale. */
-        st = RCC_GetClocks(hse_hz, &c);
+        /* Lowering: must still cover the current AXI clock at the current scale; the clock is rounded up so a clock
+         * a fraction of 1 Hz above a Table 17 cell is judged by the next cell (M460-015 propagation, Q-014). */
+        st = Rcc_GetClocksUp(hse_hz, &c);
         if (st != SPL_OK)
         {
             return st;
@@ -334,6 +346,7 @@ SPL_Status FLASH_GetEccStatus(FLASH_Bank bank, FLASH_EccStatus *st)
 SPL_Status FLASH_ClearEccFlags(FLASH_Bank bank, uint32_t flags)
 {
     uint32_t mask = 0U;
+    uint32_t sr;
 
     if (Flash_BankBad(bank) != 0U)
     {
@@ -349,18 +362,20 @@ SPL_Status FLASH_ClearEccFlags(FLASH_Bank bank, uint32_t flags)
     {
         mask |= FLASH_CCR_CLR_DBECCERR;
     }
-    /* Clear port: only the requested CLR bits, no read-back value written; then read SR. */
+    /* Clear port: only the requested CLR bits, no read-back value written; then read SR. Q-020 2c
+     * (every level): a requested flag that reads 1 again (a new ECC error, e.g. a word read again)
+     * is ERR_HW, not a false OK. */
     if (bank == FLASH_BANK_1)
     {
         FLASH->CCR1 = mask;
-        (void)FLASH->SR1;
+        sr = FLASH->SR1;
     }
     else
     {
         FLASH->CCR2 = mask;
-        (void)FLASH->SR2;
+        sr = FLASH->SR2;
     }
-    return SPL_OK;
+    return ((sr & mask) != 0U) ? SPL_ERR_HW : SPL_OK;
 }
 
 /* ======================= v0.4B program / erase (Docs/v0.4B_FLASH_PROG_CONTRACT.md) =============
@@ -584,10 +599,11 @@ SPL_Status FLASH_ClearOpFlags(FLASH_Bank bank, uint32_t flags)
     {
         mask |= (uint32_t)FLASH_CCR_CLR_RDSERR;
     }
-    /* Clear port: only the requested CLR bits, no read-back value written; then read SR (1.7). */
+    /* Clear port: only the requested CLR bits, no read-back value written; then read SR (1.7).
+     * Q-020 2c (every level): a requested flag that reads 1 again is ERR_HW, not a false OK
+     * (RDPERR / RDSERR are not re-checked by the Start / Poll gates). */
     *Flash_Ccr(bank) = mask;
-    (void)Flash_SrRd(bank);
-    return SPL_OK;
+    return ((Flash_SrRd(bank) & mask) != 0U) ? SPL_ERR_HW : SPL_OK;
 }
 
 SPL_Status FLASH_EraseSectorStart(FLASH_Bank bank, uint32_t sector)

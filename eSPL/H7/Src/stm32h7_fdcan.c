@@ -506,6 +506,13 @@ SPL_Status FDCAN_Init(FDCAN_GlobalTypeDef *can, const FDCAN_RamPlanEntry *plan,
     SPL_REQUIRE(Fdcan_CfgOk(cfg) != 0U, SPL_ERR_PARAM);
     SPL_REQUIRE(Fdcan_PlanOk(plan) != 0U, SPL_ERR_PARAM);
     SPL_REQUIRE(Fdcan_ClashesWithOther(can, plan) == 0U, SPL_ERR_PARAM);
+    /* non-matching frames into an Rx FIFO with 0 elements would be lost without a flag (M460-005, WORK_QUEUE Q-007) */
+    SPL_REQUIRE(!(((cfg->nonmatch_std == FDCAN_NONMATCH_FIFO0) || (cfg->nonmatch_ext == FDCAN_NONMATCH_FIFO0)) &&
+                  (plan->rx_fifo0.count == 0U)),
+                SPL_ERR_PARAM);
+    SPL_REQUIRE(!(((cfg->nonmatch_std == FDCAN_NONMATCH_FIFO1) || (cfg->nonmatch_ext == FDCAN_NONMATCH_FIFO1)) &&
+                  (plan->rx_fifo1.count == 0U)),
+                SPL_ERR_PARAM);
     SPL_REQUIRE((RCC->APB1HENR & RCC_APB1HENR_FDCANEN) != 0U, SPL_ERR_STATE);
     cccr = can->CCCR;
     SPL_REQUIRE((cccr & FDCAN_CCCR_INIT) != 0U, SPL_ERR_STATE);

@@ -22,6 +22,52 @@ static uint8_t Rtc_DbpSet(void)
     return ((PWR->CR1 & PWR_CR1_DBP) != 0U) ? 1U : 0U;
 }
 
+/* 1 when the 2-bit CCIPR selector at sel_pos is 11 (LSE for USARTx / UARTx / LPUART1 / LPTIM1,
+ * RM0440 7.4.26) and the peripheral bus clock (en_bit of enr) is on. */
+static uint8_t Rtc_KernelOnLse(uint32_t enr, uint32_t en_bit, uint32_t sel_pos)
+{
+    return (((enr & en_bit) != 0U) && (((RCC->CCIPR >> sel_pos) & 3U) == 3U)) ? 1U : 0U;
+}
+
+/* 1 when LSE runs (LSEON) and something else than the RTC uses it: a kernel selector of a clocked
+ * USART / UART / LPUART1 / LPTIM1, MCO (CFGR.MCOSEL 0111, RM0440 7.4.3) or, with lsco != 0, LSCO
+ * (LSCOEN with LSCOSEL = 1, RM0440 7.4.27). A backup-domain reset stops LSE under them
+ * (Q-020 1d, M460 e11c163c propagation). */
+static uint8_t Rtc_LseInUse(uint8_t lsco)
+{
+    const uint32_t bdcr = RCC->BDCR;
+    const uint32_t apb1 = RCC->APB1ENR1;
+    uint8_t used = 0U;
+
+    if ((bdcr & RCC_BDCR_LSEON) == 0U)
+    {
+        return 0U;
+    }
+    used |= Rtc_KernelOnLse(RCC->APB2ENR, RCC_APB2ENR_USART1EN, RCC_CCIPR_USART1SEL_Pos);
+    used |= Rtc_KernelOnLse(apb1, RCC_APB1ENR1_USART2EN, RCC_CCIPR_USART2SEL_Pos);
+#if defined(RCC_APB1ENR1_USART3EN)
+    used |= Rtc_KernelOnLse(apb1, RCC_APB1ENR1_USART3EN, RCC_CCIPR_USART3SEL_Pos);
+#endif
+#if defined(RCC_APB1ENR1_UART4EN)
+    used |= Rtc_KernelOnLse(apb1, RCC_APB1ENR1_UART4EN, RCC_CCIPR_UART4SEL_Pos);
+#endif
+#if defined(RCC_APB1ENR1_UART5EN)
+    used |= Rtc_KernelOnLse(apb1, RCC_APB1ENR1_UART5EN, RCC_CCIPR_UART5SEL_Pos);
+#endif
+    used |= Rtc_KernelOnLse(RCC->APB1ENR2, RCC_APB1ENR2_LPUART1EN, RCC_CCIPR_LPUART1SEL_Pos);
+    used |= Rtc_KernelOnLse(apb1, RCC_APB1ENR1_LPTIM1EN, RCC_CCIPR_LPTIM1SEL_Pos);
+    if (((RCC->CFGR & RCC_CFGR_MCOSEL) >> RCC_CFGR_MCOSEL_Pos) == 7U)
+    {
+        used = 1U;
+    }
+    if ((lsco != 0U) &&
+        ((bdcr & (RCC_BDCR_LSCOEN | RCC_BDCR_LSCOSEL)) == (RCC_BDCR_LSCOEN | RCC_BDCR_LSCOSEL)))
+    {
+        used = 1U;
+    }
+    return used;
+}
+
 static uint8_t Rtc_InitReadyFlag(void)
 {
     return ((RTC->ICSR & RTC_ICSR_INITF) != 0U) ? 1U : 0U;
@@ -221,7 +267,7 @@ SPL_Status RTC_BackupDomainReset(uint32_t key)
     {
         return SPL_ERR_PARAM;
     }
-    if (Rtc_DbpSet() == 0U)
+    if ((Rtc_DbpSet() == 0U) || (Rtc_LseInUse(1U) != 0U))
     {
         return SPL_ERR_STATE;
     }
@@ -238,7 +284,7 @@ SPL_Status RTC_BackupDomainFullReset(uint32_t key)
     {
         return SPL_ERR_PARAM;
     }
-    if (Rtc_DbpSet() == 0U)
+    if ((Rtc_DbpSet() == 0U) || (Rtc_LseInUse(0U) != 0U))
     {
         return SPL_ERR_STATE;
     }
@@ -487,6 +533,12 @@ SPL_Status RTC_GetTimeDate(RTC_TimeTypeDef *time, RTC_DateTypeDef *date)
         {
             return SPL_WOULD_BLOCK;
         }
+    }
+    /* RM0440 37.6.2: WDU = 000 is forbidden (M460-026 propagation, WORK_QUEUE Q-015). A DR that
+     * holds it was not written by RTC_SetDate (weekday 1..7): report it, outputs unchanged. */
+    if ((dr & RTC_DR_WDU_Msk) == 0U)
+    {
+        return SPL_ERR_HW;
     }
 
     time->hours = Rtc_FromBcd(tr, RTC_TR_HT_Msk, RTC_TR_HT_Pos, RTC_TR_HU_Msk, RTC_TR_HU_Pos);

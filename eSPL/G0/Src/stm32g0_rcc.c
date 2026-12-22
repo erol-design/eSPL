@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include "stm32g0_rcc.h"
 #include "stm32g0_flash.h"
+#include "stm32g0_rcc_priv.h"
 #include "stm32g0_sku.h"
 #include "stm32g0_sku_masks.h"
 
@@ -121,14 +122,34 @@ static uint32_t Rcc_PpreShift(uint32_t code)
 /* 2026-11-13 (from UFAST): in * n / d without 64 bits and, for EVERY input, equal to the old
  * (uint32_t)(((uint64_t)in * n) / d) (__aeabi_uldivmod 272 B). With in = q * d + rem,
  * in * n / d = q * n + rem * n / d is an exact integer equality; both sides are also equal
- * mod 2^32. rem * n < d * n < 2^32 (d <= 256, n <= 127). */
-static uint32_t Rcc_MulDiv(uint32_t in, uint32_t n, uint32_t d)
+ * mod 2^32. rem * n < d * n < 2^32 (d <= 256, n <= 127). up = 1: rounded up instead (M460-015
+ * propagation, M460 WORK_QUEUE Q-014: a limit check "clock <= limit" judges the exact clock);
+ * rem * n + d - 1 < d * (n + 1), no overflow. */
+static uint32_t Rcc_MulDiv(uint32_t in, uint32_t n, uint32_t d, uint32_t up)
 {
     const uint32_t q = in / d;
     const uint32_t rem = in - (q * d);
 
-    return (q * n) + ((rem * n) / d);
+    return (q * n) + (((rem * n) + ((up != 0U) ? (d - 1U) : 0U)) / d);
 }
+
+#if SPL_CHECK_LEVEL == SPL_CHECK_FULL
+/* Rounded-up v / d and v / 2^s for the limit checks (Q-014): a truncated clock a fraction of 1 Hz
+ * above a limit compared as equal to it. Chained up-rounding equals the up-rounding of the exact
+ * quotient (ceil(ceil(x) / d) = ceil(x / d)); a lower limit is judged on the truncated value
+ * (floor(x) >= min <=> x >= min for an integer min). Used only by checks: FULL only. */
+static uint32_t Rcc_DivUp(uint32_t v, uint32_t d)
+{
+    const uint32_t q = v / d;
+
+    return q + (((q * d) != v) ? 1U : 0U);
+}
+
+static uint32_t Rcc_ShrUp(uint32_t v, uint32_t s)
+{
+    return (v >> s) + (((v & ((1UL << s) - 1U)) != 0U) ? 1U : 0U);
+}
+#endif
 
 static SPL_Status Rcc_PllInputHz(uint32_t pllsrc, uint32_t hse_hz, uint32_t *hz)
 {
@@ -149,8 +170,8 @@ static SPL_Status Rcc_PllInputHz(uint32_t pllsrc, uint32_t hse_hz, uint32_t *hz)
     return SPL_ERR_STATE; /* PLLSRC = none or reserved */
 }
 
-/* PLLRCLK from the programmed PLLCFGR. */
-static SPL_Status Rcc_PllRHz(uint32_t hse_hz, uint32_t *hz)
+/* PLLRCLK from the programmed PLLCFGR (up = 1: rounded up, Rcc_MulDiv). */
+static SPL_Status Rcc_PllRHz(uint32_t hse_hz, uint32_t *hz, uint32_t up)
 {
     const uint32_t cfg = RCC->PLLCFGR;
     const uint32_t m = ((cfg & RCC_PLLCFGR_PLLM_Msk) >> RCC_PLLCFGR_PLLM_Pos) + 1U;
@@ -168,11 +189,12 @@ static SPL_Status Rcc_PllRHz(uint32_t hse_hz, uint32_t *hz)
     {
         return SPL_ERR_STATE; /* reset value or reserved encoding: not a usable PLL */
     }
-    *hz = Rcc_MulDiv(in, n, m * r);
+    *hz = Rcc_MulDiv(in, n, m * r, up);
     return SPL_OK;
 }
 
-static SPL_Status Rcc_SourceHz(uint32_t source, uint32_t hse_hz, uint32_t *hz)
+/* SYSCLK of the source; up = 1: PLLRCLK rounded up (the other sources are integers). */
+static SPL_Status Rcc_SourceHz(uint32_t source, uint32_t hse_hz, uint32_t *hz, uint32_t up)
 {
     switch (source)
     {
@@ -187,7 +209,7 @@ static SPL_Status Rcc_SourceHz(uint32_t source, uint32_t hse_hz, uint32_t *hz)
         *hz = hse_hz;
         return SPL_OK;
     case RCC_SYSCLK_PLLR:
-        return Rcc_PllRHz(hse_hz, hz);
+        return Rcc_PllRHz(hse_hz, hz, up);
     case RCC_SYSCLK_LSI:
         *hz = RCC_LSI_HZ;
         return SPL_OK;
@@ -201,8 +223,9 @@ static SPL_Status Rcc_SourceHz(uint32_t source, uint32_t hse_hz, uint32_t *hz)
 
 #if SPL_CHECK_LEVEL == SPL_CHECK_FULL
 /* New HCLK allowed by the voltage range and by the programmed flash latency. Check
- * (CHECK_LEVEL.md 5.3: random HardFault); not compiled in FAST. The "frequency not possible"
- * answer of FLASH_CalcLatency is result class and is returned at every level. */
+ * (CHECK_LEVEL.md 5.3: random HardFault); not compiled in FAST. hclk_hz is the up-rounded clock
+ * (Rcc_DivUp / Rcc_ShrUp, Q-014), so FLASH_CalcLatency judges the exact HCLK. The "frequency
+ * not possible" answer of FLASH_CalcLatency is result class and is returned at every level. */
 static SPL_Status Rcc_HclkAllowed(uint32_t hclk_hz)
 {
     const uint32_t range = Rcc_VosRange();
@@ -364,9 +387,11 @@ SPL_Status RCC_StopOsc(RCC_OscTypeDef osc)
     switch (osc)
     {
     case RCC_OSC_HSI16:
+        /* CEC on HSI16 / 488 is a separate source code (Q-020 1a). */
         SPL_REQUIRE((RCC_CFGR_SWS_VAL(RCC->CFGR) != (uint32_t)RCC_SYSCLK_HSISYS) &&
                         !RCC_PLL_SOURCE_IS(RCC_PLLSRC_HSI16) &&
-                        !RCC_SOURCE_IN_USE(RCC_KSRC_HSI16, 0U),
+                        !RCC_SOURCE_IN_USE(RCC_KSRC_HSI16, 0U) &&
+                        !RCC_SOURCE_IN_USE(RCC_KSRC_HSI16_DIV488, 0U),
                     SPL_ERR_STATE);
         RCC->CR = RCC->CR & ~RCC_CR_HSION;
         return SPL_OK;
@@ -459,7 +484,8 @@ SPL_Status RCC_SetHsiDiv(uint32_t divider)
     /* (5.3): a new HCLK above the VOS / flash wait-state limit gives a random HardFault. */
     if (RCC_CFGR_SWS_VAL(RCC->CFGR) == (uint32_t)RCC_SYSCLK_HSISYS)
     {
-        const SPL_Status st = Rcc_HclkAllowed((RCC_HSI16_HZ >> code) >> Rcc_CurrentHpreShift());
+        const SPL_Status st =
+            Rcc_HclkAllowed(Rcc_ShrUp(RCC_HSI16_HZ >> code, Rcc_CurrentHpreShift()));
         if (st != SPL_OK)
         {
             return st;
@@ -471,13 +497,20 @@ SPL_Status RCC_SetHsiDiv(uint32_t divider)
 }
 
 #if SPL_CHECK_LEVEL == SPL_CHECK_FULL
-/* Output frequency limits in MHz [range-1][output]: P, Q, R. Used only by the check, pure. */
-static uint8_t Rcc_OutputOk(uint32_t range, uint32_t out, uint32_t hz)
+/* Output frequency limits in MHz [range-1][output]: P, Q, R. Used only by the check, pure.
+ * Output = VCO / div: the minimum is judged on the truncated VCO (vco_lo) and quotient, the
+ * maximum on the up-rounded ones (vco_hi, Q-014), so both compare the exact frequency. */
+static uint8_t Rcc_OutputOk(uint32_t range, uint32_t out, uint32_t vco_lo, uint32_t vco_hi,
+                            uint32_t div)
 {
     static const uint8_t max_mhz[2][3] = {{122U, 128U, 64U}, {40U, 33U, 16U}};
     static const uint32_t min_hz[3] = {3090000UL, 12000000UL, 12000000UL};
-    return ((hz >= min_hz[out]) && (hz <= ((uint32_t)max_mhz[range - 1U][out] * 1000000UL))) ? 1U
-                                                                                             : 0U;
+    const uint32_t hz_lo = vco_lo / div;
+    const uint32_t hz_hi = Rcc_DivUp(vco_hi, div);
+
+    return ((hz_lo >= min_hz[out]) && (hz_hi <= ((uint32_t)max_mhz[range - 1U][out] * 1000000UL)))
+               ? 1U
+               : 0U;
 }
 #endif
 
@@ -505,28 +538,34 @@ SPL_Status RCC_ConfigPll(const RCC_PllConfigTypeDef *config, uint32_t hse_hz)
     {
         uint32_t in;
         uint32_t pfd;
+        uint32_t pfd_up;
         uint32_t vco;
+        uint32_t vco_up;
         uint32_t range;
 
         SPL_REQUIRE((config->source != (uint32_t)RCC_PLLSRC_HSE) ||
                         ((hse_hz >= RCC_HSE_MIN_HZ) && (hse_hz <= RCC_HSE_MAX_HZ)),
                     SPL_ERR_PARAM);
         in = (config->source == (uint32_t)RCC_PLLSRC_HSE) ? hse_hz : RCC_HSI16_HZ;
+        /* Minimum limits on truncated, maximum limits on up-rounded frequencies (Q-014, M460-015
+         * propagation): both judge the exact value (PFD 32000001 / 2 = 16000000.5 Hz > 16 MHz). */
         pfd = in / config->m;
+        pfd_up = Rcc_DivUp(in, config->m);
         /* Multiply before dividing so a fractional PFD (25 MHz / 3) is not truncated (Rcc_MulDiv:
          * 48 MHz * 86 without overflow, no 64 bits). */
-        vco = Rcc_MulDiv(in, config->n, config->m);
+        vco = Rcc_MulDiv(in, config->n, config->m, 0U);
+        vco_up = Rcc_MulDiv(in, config->n, config->m, 1U);
         range = Rcc_VosRange();
         SPL_REQUIRE(range != 0U, SPL_ERR_STATE);
-        SPL_REQUIRE((pfd >= 2660000UL) && (pfd <= 16000000UL) && (vco >= 96000000UL) &&
-                        (vco <= ((range == 1U) ? 344000000UL : 128000000UL)),
+        SPL_REQUIRE((pfd >= 2660000UL) && (pfd_up <= 16000000UL) && (vco >= 96000000UL) &&
+                        (vco_up <= ((range == 1U) ? 344000000UL : 128000000UL)),
                     SPL_ERR_PARAM);
         SPL_REQUIRE((((config->outputs & RCC_PLL_OUT_P) == 0U) ||
-                     (Rcc_OutputOk(range, 0U, vco / config->p) != 0U)) &&
+                     (Rcc_OutputOk(range, 0U, vco, vco_up, config->p) != 0U)) &&
                         (((config->outputs & RCC_PLL_OUT_Q) == 0U) ||
-                         (Rcc_OutputOk(range, 1U, vco / config->q) != 0U)) &&
+                         (Rcc_OutputOk(range, 1U, vco, vco_up, config->q) != 0U)) &&
                         (((config->outputs & RCC_PLL_OUT_R) == 0U) ||
-                         (Rcc_OutputOk(range, 2U, vco / config->r) != 0U)),
+                         (Rcc_OutputOk(range, 2U, vco, vco_up, config->r) != 0U)),
                     SPL_ERR_PARAM);
     }
 #else
@@ -644,11 +683,11 @@ SPL_Status RCC_SetSysclkSource(RCC_SysclkTypeDef source, uint32_t hse_hz)
     /* (5.3): a new HCLK above the VOS / flash wait-state limit gives a random HardFault. */
     {
         uint32_t hz = 0U;
-        SPL_Status st = Rcc_SourceHz(s, hse_hz, &hz);
+        SPL_Status st = Rcc_SourceHz(s, hse_hz, &hz, 1U);
 
         if (st == SPL_OK)
         {
-            st = Rcc_HclkAllowed(hz >> Rcc_CurrentHpreShift());
+            st = Rcc_HclkAllowed(Rcc_ShrUp(hz, Rcc_CurrentHpreShift()));
         }
         if (st != SPL_OK)
         {
@@ -692,11 +731,11 @@ SPL_Status RCC_SetAhbPrescaler(uint32_t divider, uint32_t hse_hz)
     /* (5.3): a new HCLK above the VOS / flash wait-state limit gives a random HardFault. */
     {
         uint32_t sysclk = 0U;
-        SPL_Status st = Rcc_SourceHz(RCC_CFGR_SWS_VAL(RCC->CFGR), hse_hz, &sysclk);
+        SPL_Status st = Rcc_SourceHz(RCC_CFGR_SWS_VAL(RCC->CFGR), hse_hz, &sysclk, 1U);
 
         if (st == SPL_OK)
         {
-            st = Rcc_HclkAllowed(sysclk / divider);
+            st = Rcc_HclkAllowed(Rcc_DivUp(sysclk, divider));
         }
         if (st != SPL_OK)
         {
@@ -752,7 +791,7 @@ SPL_Status RCC_GetClocks(uint32_t hse_hz, RCC_ClocksTypeDef *clocks)
     SPL_Status st;
 
     SPL_REQUIRE(clocks != NULL, SPL_ERR_PARAM);
-    st = Rcc_SourceHz(RCC_CFGR_SWS_VAL(cfgr), hse_hz, &sysclk);
+    st = Rcc_SourceHz(RCC_CFGR_SWS_VAL(cfgr), hse_hz, &sysclk, 0U);
     if (st != SPL_OK)
     {
         return st;
@@ -763,6 +802,24 @@ SPL_Status RCC_GetClocks(uint32_t hse_hz, RCC_ClocksTypeDef *clocks)
     clocks->tim_pclk_hz = (pshift == 0U) ? clocks->pclk_hz : (clocks->pclk_hz * 2U);
     return SPL_OK;
 }
+
+#if SPL_CHECK_LEVEL == SPL_CHECK_FULL
+/* Private (Private/stm32g0_rcc_priv.h): HCLK rounded up for PWR_StartVoltageScaling (Q-014).
+ * RCC_GetClocks keeps the truncated values (public behaviour unchanged). */
+SPL_Status STM32G0_RccHclkUp(uint32_t hse_hz, uint32_t *hclk_hz)
+{
+    const uint32_t cfgr = RCC->CFGR;
+    uint32_t sysclk = 0U;
+    const SPL_Status st = Rcc_SourceHz(RCC_CFGR_SWS_VAL(cfgr), hse_hz, &sysclk, 1U);
+
+    if (st != SPL_OK)
+    {
+        return st;
+    }
+    *hclk_hz = Rcc_ShrUp(sysclk, Rcc_HpreShift((cfgr & RCC_CFGR_HPRE_Msk) >> RCC_CFGR_HPRE_Pos));
+    return SPL_OK;
+}
+#endif
 
 /* ---- v0.3 kernel clocks ---- */
 #define RCC_KSRC_INVALID 0xFFU
@@ -978,7 +1035,7 @@ static SPL_Status Rcc_PllPqHz(uint32_t out, uint32_t hse_hz, uint32_t *hz)
     {
         return st;
     }
-    *hz = Rcc_MulDiv(in, n, m * div);
+    *hz = Rcc_MulDiv(in, n, m * div, 0U);
     return SPL_OK;
 }
 
@@ -1046,6 +1103,31 @@ static const RCC_PeriphTypeDef rcc_kernel_user[RCC_KERNEL_COUNT] = {
     RCC_PERIPH_LPTIM2,  RCC_PERIPH_ADC,    RCC_PERIPH_FDCAN,  RCC_PERIPH_USB,
     RCC_PERIPH_RNG,     RCC_PERIPH_CEC,    RCC_PERIPH_SPI1,   RCC_PERIPH_SPI2};
 
+/* 1 when TIM1 or TIM15 runs on PLLQCLK: TIMxSEL = 1 and the timer bus clock on. Pure. */
+static uint32_t Rcc_TimOnPllq(void)
+{
+    uint32_t used = 0U;
+#if defined(RCC_CCIPR_TIM1SEL) || defined(RCC_CCIPR_TIM15SEL)
+    uint8_t enabled = 0U;
+#endif
+
+#if defined(RCC_CCIPR_TIM1SEL)
+    if (((RCC->CCIPR & RCC_CCIPR_TIM1SEL) != 0U) &&
+        (RCC_GetPeriphClock(RCC_PERIPH_TIM1, &enabled) == SPL_OK) && (enabled != 0U))
+    {
+        used = 1U;
+    }
+#endif
+#if defined(RCC_CCIPR_TIM15SEL)
+    if (((RCC->CCIPR & RCC_CCIPR_TIM15SEL) != 0U) &&
+        (RCC_GetPeriphClock(RCC_PERIPH_TIM15, &enabled) == SPL_OK) && (enabled != 0U))
+    {
+        used = 1U;
+    }
+#endif
+    return used;
+}
+
 static uint32_t Rcc_SourceInUse(uint32_t src, uint32_t rtcsel)
 {
     uint32_t k;
@@ -1067,7 +1149,9 @@ static uint32_t Rcc_SourceInUse(uint32_t src, uint32_t rtcsel)
             return 1U;
         }
     }
-    return 0U;
+    /* TIM1 / TIM15 on PLLQCLK (CCIPR.TIM1SEL / TIM15SEL = 1, RM0444 5.4.21): not in the kernel
+     * table (no RCC_SetKernelClock selector), set by the caller (Q-020 1b). */
+    return (src == (uint32_t)RCC_KSRC_PLLQ) ? Rcc_TimOnPllq() : 0U;
 }
 #endif /* SPL_CHECK_LEVEL == SPL_CHECK_FULL: Rcc_SourceInUse */
 

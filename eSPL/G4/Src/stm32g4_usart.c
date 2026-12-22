@@ -57,6 +57,30 @@ static inline __attribute__((unused)) uint32_t Usart_NineDataBits(uint32_t cr1)
 #endif
 }
 
+/* Divider d whose rate num / d is nearest to den (M460-002 propagation, WORK_QUEUE Q-008): of the
+ * two dividers next to num / den the one with the smaller |num / d - den|, compared without
+ * division as |num - den * d| / d; an equal error keeps the smaller divider. Rounding num / den
+ * is not always the nearer rate (16.49 -> 16 gives 3.06 %, 17 gives 3.00 %). The result may be
+ * outside the divider range: the caller rejects it, it is not clamped (no baud tolerance here, a
+ * clamp would hide any error). den != 0; num, den < 2^41, so the products fit in 64 bits. */
+static uint64_t Usart_NearestDiv(uint64_t num, uint64_t den)
+{
+    const uint64_t lo_div = num / den;
+    const uint64_t hi_div = lo_div + 1U;
+    const uint64_t lo_err = num - (den * lo_div); /* rate of lo_div: den + lo_err / lo_div */
+    const uint64_t hi_err = (den * hi_div) - num; /* rate of hi_div: den - hi_err / hi_div */
+
+    if (lo_err == 0U)
+    {
+        return lo_div;
+    }
+    if ((lo_div != 0U) && ((lo_err * hi_div) <= (hi_err * lo_div)))
+    {
+        return lo_div;
+    }
+    return hi_div;
+}
+
 SPL_Status USART_Init(USART_TypeDef *instance, const USART_InitTypeDef *cfg)
 {
     uint32_t divisor;
@@ -64,13 +88,9 @@ SPL_Status USART_Init(USART_TypeDef *instance, const USART_InitTypeDef *cfg)
     SPL_REQUIRE(cfg != (const USART_InitTypeDef *)0, SPL_ERR_PARAM); /* Null configuration */
     SPL_REQUIRE(cfg->baudrate != 0U, SPL_ERR_PARAM);                 /* Division by zero */
     SPL_REQUIRE(cfg->kernel_hz != 0U, SPL_ERR_PARAM);                /* Invalid clock */
-    /* Round kernel_hz / baudrate without overflow. For OVER8=0,
-     * hardware requires USARTDIV >= 16, and BRR is a 16-bit divisor. */
-    divisor = (cfg->kernel_hz / cfg->baudrate);
-    if ((cfg->kernel_hz % cfg->baudrate) >= ((cfg->baudrate / 2U) + (cfg->baudrate & 1U)))
-    {
-        ++divisor;
-    }
+    /* Divider of the nearest rate (Usart_NearestDiv). For OVER8=0, hardware requires
+     * USARTDIV >= 16, and BRR is a 16-bit divisor. */
+    divisor = (uint32_t)Usart_NearestDiv(cfg->kernel_hz, cfg->baudrate);
     SPL_REQUIRE((divisor >= 16U) && (divisor <= 65535U), SPL_ERR_PARAM); /* Invalid baud divisor */
     SPL_REQUIRE((instance->CR1 & USART_CR1_UE) == 0U,
                 SPL_ERR_STATE); /* Configuration while enabled */
@@ -232,11 +252,6 @@ static uint8_t Usart_HasSmartcard(const USART_TypeDef *instance)
                          : 0U);
 }
 
-static uint64_t Usart_DivRound(uint64_t num, uint64_t den)
-{
-    return (num + (den / 2U)) / den;
-}
-
 /* PRESC.PRESCALER code -> division factor (RM0440 40.8.14 / 41.7.12). */
 static const uint16_t usart_presc_div[] = {1U, 2U, 4U, 6U, 8U, 10U, 12U, 16U, 32U, 64U, 128U, 256U};
 
@@ -262,7 +277,7 @@ static uint32_t Usart_ComputeBrr(uint8_t lpuart, const USART_InitExTypeDef *cfg)
         {
             return 0U;
         }
-        div = Usart_DivRound(f * 256U, den);
+        div = Usart_NearestDiv(f * 256U, den);
         if ((div < 0x300U) || (div > 0xFFFFFU))
         {
             return 0U;
@@ -279,8 +294,8 @@ static uint32_t Usart_ComputeBrr(uint8_t lpuart, const USART_InitExTypeDef *cfg)
     {
         /* RM0440 40.5.7: USARTDIV = 2 * f / baud; BRR[15:4] = USARTDIV[15:4],
          * BRR[3] = 0, BRR[2:0] = USARTDIV[3:0] >> 1. USARTDIV[0] is lost, so
-         * the reachable divisors are even: USARTDIV = 2 * round(f / baud). */
-        div = 2U * Usart_DivRound(f, den);
+         * the reachable divisors are even: USARTDIV = 2 * k, k the nearest-rate divider. */
+        div = 2U * Usart_NearestDiv(f, den);
         if ((div < 16U) || (div > 0xFFFFU))
         {
             return 0U;
@@ -288,7 +303,7 @@ static uint32_t Usart_ComputeBrr(uint8_t lpuart, const USART_InitExTypeDef *cfg)
         return (uint32_t)((div & 0xFFF0U) | ((div & 0x000FU) >> 1U));
     }
     /* RM0440 40.5.7: OVER8 = 0, BRR = USARTDIV = f / baud, USARTDIV >= 16. */
-    div = Usart_DivRound(f, den);
+    div = Usart_NearestDiv(f, den);
     if ((div < 16U) || (div > 0xFFFFU))
     {
         return 0U;

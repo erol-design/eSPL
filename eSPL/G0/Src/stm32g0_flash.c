@@ -395,9 +395,18 @@ SPL_Status FLASH_ClearEcc(void)
     FLASH->ECCR = (FLASH->ECCR & FLASH_ECCR_ECCCIE) | FLASH_ECC_EVENTS;
 #if SPL_G0_HAS_FLASH_DUAL_BANK
     FLASH->ECC2R = (FLASH->ECC2R & FLASH_ECC2R_ECCCIE) | FLASH_ECC2R_ECCD | FLASH_ECC2R_ECCC;
+    /* Bank 2 event still set: the clear did not take, or a new error came (Q-020 2a). */
+    if ((FLASH->ECC2R & (FLASH_ECC2R_ECCD | FLASH_ECC2R_ECCC)) != 0U)
+    {
+        return SPL_ERR_HW;
+    }
 #endif
+    /* An event still set is reported: the clear did not take, or a new error came (Q-020 2a). */
     /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
-    (void)FLASH->ECCR;
+    if ((FLASH->ECCR & FLASH_ECC_EVENTS) != 0U)
+    {
+        return SPL_ERR_HW;
+    }
     return SPL_OK;
 }
 
@@ -415,8 +424,13 @@ SPL_Status FLASH_ClearFlags(uint32_t mask)
     /* (EDR-003): write to a reserved bit. */
     SPL_REQUIRE((mask & ~FLASH_SR_CLEARABLE) == 0U, SPL_ERR_PARAM);
     FLASH->SR = mask; /* rc_w1: write the mask only */
+    /* A flag of the mask still set (OPTVERR after a failed option load included) is reported
+     * (Q-020 2a). */
     /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */
-    (void)FLASH->SR;
+    if ((FLASH->SR & mask) != 0U)
+    {
+        return SPL_ERR_HW;
+    }
     return SPL_OK;
 }
 

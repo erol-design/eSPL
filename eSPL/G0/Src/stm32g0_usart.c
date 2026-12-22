@@ -58,6 +58,35 @@ static inline uint32_t Usart_NineDataBits(uint32_t cr1)
     return (((cr1 & (USART_CR1_M0 | USART_CR1_M1 | USART_CR1_PCE)) == USART_CR1_M0) ? 1U : 0U);
 }
 
+/* Divider d (q or q + 1) whose rate num / d is nearest to den, from q = num / den and the
+ * remainder r = num - q * den (M460-002 propagation, M460 WORK_QUEUE Q-008). Rounding num / den is
+ * not always the nearer rate (16490 / 1000 = 16.49: 16 gives 3.06 %, 17 gives 3.00 %). The rate
+ * errors r / q and (den - r) / (q + 1) are compared without division as r * (q + 1) <=
+ * (den - r) * q; an equal error keeps the smaller divider. The result may be outside the divider
+ * range: the caller rejects it, it is not clamped (no baud tolerance here, a clamp would hide any
+ * error). r < den; q + 1 does not overflow (r != 0 needs den >= 2). The two 32 x 32 -> 64-bit
+ * products are the only 64-bit operation (configuration path, Tools/m0plus_audit.sh). */
+static uint32_t Usart_NearestOf(uint32_t q, uint32_t r, uint32_t den)
+{
+    if (r == 0U)
+    {
+        return q;
+    }
+    if ((q != 0U) && (((uint64_t)r * (q + 1U)) <= ((uint64_t)(den - r) * q)))
+    {
+        return q;
+    }
+    return q + 1U;
+}
+
+/* Nearest-rate divider of f / den (Usart_NearestOf); 32-bit division (2026-11-13, from UFAST). */
+static uint32_t Usart_DivNearest(uint32_t f, uint32_t den)
+{
+    const uint32_t q = f / den;
+
+    return Usart_NearestOf(q, f - (q * den), den);
+}
+
 SPL_Status USART_Init(USART_TypeDef *instance, const USART_InitTypeDef *cfg)
 {
     uint32_t divisor;
@@ -65,13 +94,9 @@ SPL_Status USART_Init(USART_TypeDef *instance, const USART_InitTypeDef *cfg)
     SPL_REQUIRE(cfg != (const USART_InitTypeDef *)0, SPL_ERR_PARAM);
     SPL_REQUIRE((cfg->baudrate != 0U) && (cfg->kernel_hz != 0U),
                 SPL_ERR_PARAM); /* division by zero */
-    /* Round kernel_hz / baudrate without overflow. For OVER8=0,
-     * hardware requires USARTDIV >= 16, and BRR is a 16-bit divisor. */
-    divisor = (cfg->kernel_hz / cfg->baudrate);
-    if ((cfg->kernel_hz % cfg->baudrate) >= ((cfg->baudrate / 2U) + (cfg->baudrate & 1U)))
-    {
-        ++divisor;
-    }
+    /* Divider of the nearest rate (Usart_DivNearest). For OVER8=0, hardware requires
+     * USARTDIV >= 16, and BRR is a 16-bit divisor. */
+    divisor = Usart_DivNearest(cfg->kernel_hz, cfg->baudrate);
     SPL_REQUIRE((divisor >= 16U) && (divisor <= 65535U), SPL_ERR_PARAM); /* bad BRR */
     SPL_REQUIRE((instance->CR1 & USART_CR1_UE) == 0U, SPL_ERR_STATE);    /* BRR locked while UE=1 */
     /* Explicitly reset the supported control registers. Do not use while
@@ -219,21 +244,10 @@ static inline uint32_t Usart_ModeFlagsOf(const USART_TypeDef *instance)
     return mask;
 }
 
-/* 2026-11-13 (from UFAST, extended): 32-bit instead of 64-bit division; for EVERY uint32 value of
- * kernel_hz and baudrate equal to the old 64-bit (num + den / 2) / den result (equivalence test:
- * CHANGELOG 2026-11-13). round(f / den) without overflowing f + den / 2: +1 if the remainder
- * r >= den - den / 2. */
-static uint32_t Usart_DivRound(uint32_t f, uint32_t den)
-{
-    const uint32_t q = f / den;
-    const uint32_t r = f - (q * den);
-
-    return q + ((r >= (den - (den / 2U))) ? 1U : 0U);
-}
-
-/* round(f * 256 / den): binary long division, 8 steps. r < den <= f / 3 < 2^31 -> r * 2 does not
- * overflow. Result equal to (f * 256 + den / 2) / den. */
-static uint32_t Usart_DivRound256(uint32_t f, uint32_t den)
+/* Nearest-rate divider of f * 256 / den (Usart_NearestOf): binary long division, 8 steps, gives
+ * q and the remainder without 64-bit division. r < den <= f / 3 < 2^31 -> r * 2 does not
+ * overflow. */
+static uint32_t Usart_DivNearest256(uint32_t f, uint32_t den)
 {
     uint32_t q = f / den;
     uint32_t r = f - (q * den);
@@ -249,7 +263,7 @@ static uint32_t Usart_DivRound256(uint32_t f, uint32_t den)
             q |= 1U;
         }
     }
-    return q + ((r >= (den - (den / 2U))) ? 1U : 0U);
+    return Usart_NearestOf(q, r, den);
 }
 
 /* BRR for the given configuration; 0 if the baud rate cannot be reached. SPL_NOINLINE: keep the
@@ -281,7 +295,7 @@ SPL_NOINLINE static uint32_t Usart_ComputeBrr(uint8_t lpuart, const USART_InitEx
         {
             return 0U;
         }
-        div = Usart_DivRound256(f, den);
+        div = Usart_DivNearest256(f, den);
         if ((div < 0x300U) || (div > 0xFFFFFU))
         {
             return 0U;
@@ -298,8 +312,8 @@ SPL_NOINLINE static uint32_t Usart_ComputeBrr(uint8_t lpuart, const USART_InitEx
     {
         /* RM0444 33.5.7: USARTDIV = 2 * f / baud; BRR[15:4] = USARTDIV[15:4],
          * BRR[3] = 0, BRR[2:0] = USARTDIV[3:0] >> 1. USARTDIV[0] is lost, so
-         * the reachable divisors are even: USARTDIV = 2 * round(f / baud). */
-        div = Usart_DivRound(f, den);
+         * the reachable divisors are even: USARTDIV = 2 * k, k the nearest-rate divider. */
+        div = Usart_DivNearest(f, den);
         if (div > 0x7FFFU)
         {
             return 0U; /* 2 * div > 0xFFFF; checked first so 2 * div cannot overflow 32 bits */
@@ -312,7 +326,7 @@ SPL_NOINLINE static uint32_t Usart_ComputeBrr(uint8_t lpuart, const USART_InitEx
         return (div & 0xFFF0U) | ((div & 0x000FU) >> 1U);
     }
     /* RM0444 33.5.7: OVER8 = 0, BRR = USARTDIV = f / baud, USARTDIV >= 16. */
-    div = Usart_DivRound(f, den);
+    div = Usart_DivNearest(f, den);
     if ((div < 16U) || (div > 0xFFFFU))
     {
         return 0U;

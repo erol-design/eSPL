@@ -83,8 +83,9 @@ typedef struct
 #define ETH_DMA_ERI 0x00000800U /* early Rx interrupt */
 #define ETH_DMA_FBE 0x00001000U /* fatal bus error (recovery: ETH_Init again) */
 #define ETH_DMA_CDE 0x00002000U /* context descriptor error */
-#define ETH_DMA_AIS 0x00004000U /* abnormal summary (status only) */
-#define ETH_DMA_NIS 0x00008000U /* normal summary (status only) */
+#define ETH_DMA_AIS 0x00004000U /* abnormal summary (sticky, w1c; cleared by ETH_ClearDmaStatus)   \
+                                 */
+#define ETH_DMA_NIS 0x00008000U /* normal summary (sticky, w1c; cleared by ETH_ClearDmaStatus) */
 #define ETH_DMA_IRQ_MASK                                                                                                    \
     (ETH_DMA_TI | ETH_DMA_TPS | ETH_DMA_TBU | ETH_DMA_RI | ETH_DMA_RBU | ETH_DMA_RPS | ETH_DMA_RWT | ETH_DMA_ETI |         \
      ETH_DMA_ERI | ETH_DMA_FBE | ETH_DMA_CDE)
@@ -134,12 +135,17 @@ typedef struct
     /* Software reset, MTL / MAC / DMA setup. The MAC transmitter / receiver and the DMA are NOT started (ETH_Start).
      * PARAM: see ETH_Config. STATE: an ETH clock off, EPIS != RMII, or MAC / DMA already running. SPL_ERR_TIMEOUT: reset did
      * not end within poll_budget (no PHY clock?): the peripheral is partly reset, retry after RCC reset. PARAM also: a bit
-     * outside ETH_OFFLOAD_MASK in cfg->offload. ETH_OFFLOAD_RX_CSUM sets MACCR.IPC and MTLRQOMR.DIS_TCP_EF (both cleared
+     * outside ETH_OFFLOAD_MASK in cfg->offload; tx_ring, rx_ring, rx_buf (rx_count x rx_buf_size) and tx_cookie share a
+     * byte (blocks may touch; M460-008 propagation). ETH_OFFLOAD_RX_CSUM sets MACCR.IPC and MTLRQOMR.DIS_TCP_EF (both cleared
      * otherwise). */
     SPL_Status ETH_Init(ETH_Handle *h, const ETH_Config *cfg);
-    /* Starts the DMA (Rx, Tx), then the MAC (TE, RE). STATE: not initialised or already running. */
+    /* Starts the DMA (Rx, Tx), then the MAC (TE, RE). First clears TPS / RPS left by ETH_Stop and
+     * the AIS summary when no other enabled abnormal source is set (Q-020 4a, as
+     * ETH_ClearDmaStatus). STATE: not initialised or already running. */
     SPL_Status ETH_Start(ETH_Handle *h);
-    /* RM 58.9.5 stop order: Tx DMA, wait idle, MAC, Rx drain, Rx DMA, flush Tx queue. STATE: not running.
+    /* RM 58.9.5 stop order: Tx DMA, wait idle, MAC, Rx drain, Rx DMA, flush Tx queue. STATE: not running; a frame of
+     * ETH_RxPoll is still held (every level, nothing written: the ring reset would give its buffer back to the DMA while it
+     * is read; ETH_RxRelease first).
      * SPL_ERR_TIMEOUT: an idle wait exceeded poll_budget (MAC and DMA are asked to stop anyway, the Tx flush is skipped; no
      * further wait is spent after the first timeout, the Rx DMA stop is waited for only with the Tx DMA stopped / suspended:
      * a call blocks for at most one poll_budget plus the final Rx DMA wait of a stopped Tx DMA). When both
@@ -175,7 +181,12 @@ typedef struct
      * type is UDP, TCP or ICMP; NONE otherwise. Reads the descriptor only. PARAM: NULL. STATE: not initialised, nothing held. */
     SPL_Status ETH_RxGetCsum(const ETH_Handle *h, uint32_t *result);
     SPL_Status ETH_GetDmaStatus(uint32_t *flags);
-    /* PARAM: mask has a bit outside ETH_DMA_IRQ_MASK | ETH_DMA_AIS | ETH_DMA_NIS (write 1 to clear). */
+    /* Writes mask to DMACSR (write 1 to clear), reads it back, then clears the sticky NIS / AIS
+     * summary of a group (normal TI / TBU / RI / ERI, abnormal TPS / RBU / RPS / RWT / ETI / FBE /
+     * CDE) that has no source left set among the ones enabled in DMACIER (RM0433 58.11.2: the
+     * software clears the summary each time it clears a source; Q-020 4a). A source that sets
+     * between the read and the summary write keeps its own bit: poll with ETH_GetDmaStatus. PARAM:
+     * mask has a bit outside ETH_DMA_IRQ_MASK | ETH_DMA_AIS | ETH_DMA_NIS. */
     SPL_Status ETH_ClearDmaStatus(uint32_t mask);
     /* DMACIER: normal / abnormal summary enables are kept set while any source bit is enabled. PARAM: bit outside
      * ETH_DMA_IRQ_MASK. */

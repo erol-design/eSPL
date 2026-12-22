@@ -70,9 +70,14 @@ SPL_Status DMA_Remaining(DMA_Channel_TypeDef *ch, uint16_t *remaining);
 SPL_Status DMA_Flags(DMA_Channel_TypeDef *ch, uint8_t *flags);
 /* ERRATA ES0548 2.4.1: GIF (bit0) with CCR.EN = 1 ->
  * SPL_ERR_STATE, nothing written; on an active channel clear TC/HT/TE (0xE) only, GIF after
- * the channel is off. */
+ * the channel is off.
+ * Transfer error (RM0444 10.4.7): clearing TE or GIF of a channel that is off with TEIF set also
+ * writes CNDTR = 0, so DMA_Enable cannot restart the faulty transfer (STATE at FULL; at FAST no
+ * transfer is served with CNDTR = 0). CPAR / CMAR and the DMAMUX request line are kept. */
 /* Caller: clear the handled TC / HT / TE flags in the channel ISR (the hardware does
- * not clear them); GIF only after the channel is off. */
+ * not clear them); GIF only after the channel is off. After a transfer error: read DMA_Remaining
+ * before the clear if needed, stop the peripheral DMA request, then DMA_Init (or DMAMUX_SetRequest
+ * for another request) before DMA_Enable. */
 /* Level: PARAM[F] STATE[F] */
 SPL_Status DMA_ClearFlags(DMA_Channel_TypeDef *ch, uint8_t flags);
 /* Caller: clear stale TC / HT / TE flags (DMA_ClearFlags) before enabling them. */

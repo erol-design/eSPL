@@ -174,9 +174,11 @@ SPL_Status RTC_ClearSync(void);
  * the result is STATE instead of WOULD_BLOCK: the flag can never set.
  * Selected oscillator on but not ready (starting) stays WOULD_BLOCK. */
 /* Consistent read: TR then DR. BYPSHAD = 0: RSF must be set (else WOULD_BLOCK).
- * BYPSHAD = 1: TR/DR are read twice; a mismatch returns WOULD_BLOCK (retry). */
-/* Caller: none beyond the file-header duties. */
-/* Level: PARAM[F] STATE[F,r] WOULD_BLOCK[r] */
+ * BYPSHAD = 1: TR/DR are read twice; a mismatch returns WOULD_BLOCK (retry).
+ * DR.WDU = 000 (forbidden, RM0444 30.6.2; never written by RTC_SetDate) -> HW, outputs
+ * unchanged. */
+/* Caller: on HW set the date again (RTC_SetDate). */
+/* Level: PARAM[F] STATE[F,r] HW[r] WOULD_BLOCK[r] */
 SPL_Status RTC_GetTimeDate(RTC_TimeTypeDef *time, RTC_DateTypeDef *date);
 
 /* --- Alarm A --- */

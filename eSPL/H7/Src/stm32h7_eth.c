@@ -52,6 +52,13 @@
 #define ETH_MDIO_CR_MASK (0xFUL << ETH_MDIO_CR_POS)
 #define ETH_DMA_STATE_MASK 0xFUL
 
+/* Q-020 4a: sources of the sticky DMACSR summaries (RM0433 58.11.2 ETH_DMACSR NIS / AIS,
+ * ETH_DMACIER NIE / AIE; the DMACIER enable bits sit at the DMACSR source positions) */
+#define ETH_DMA_NORMAL (ETH_DMA_TI | ETH_DMA_TBU | ETH_DMA_RI | ETH_DMA_ERI)
+#define ETH_DMA_ABNORMAL                                                                           \
+    (ETH_DMA_TPS | ETH_DMA_RBU | ETH_DMA_RPS | ETH_DMA_RWT | ETH_DMA_ETI | ETH_DMA_FBE |           \
+     ETH_DMA_CDE)
+
 /* DMADSR.TPS / RPS process states: 0 stopped, 6 suspended are the idle ones (RM 58.11.2) */
 #define ETH_TPS_STOPPED 0UL
 #define ETH_TPS_SUSPENDED 6UL
@@ -59,6 +66,29 @@
 static uint32_t Eth_Addr(const void *p)
 {
     return (uint32_t)(uintptr_t)p;
+}
+
+/* 1 when the byte ranges [a, a + alen) and [b, b + blen) share no byte (half-open, 64-bit sums; M460-008 propagation) */
+static uint32_t Eth_Apart(const void *a, uint64_t alen, const void *b, uint64_t blen)
+{
+    const uint64_t a0 = (uint64_t)(uintptr_t)a;
+    const uint64_t b0 = (uint64_t)(uintptr_t)b;
+
+    return (((a0 + alen) <= b0) || ((b0 + blen) <= a0)) ? 1U : 0U;
+}
+
+/* 1 when the Tx ring, the Rx ring, the Rx buffer pool and the Tx cookie array share no byte: the DMA writes descriptors
+ * back into its rings and frames into the pool, the driver writes cookies (M460-008 propagation, WORK_QUEUE Q-011) */
+static uint32_t Eth_BlocksApart(const ETH_Config *cfg)
+{
+    const uint64_t tx_len = (uint64_t)cfg->tx_count * sizeof(ETH_Desc);
+    const uint64_t rx_len = (uint64_t)cfg->rx_count * sizeof(ETH_Desc);
+    const uint64_t buf_len = (uint64_t)cfg->rx_count * (uint64_t)cfg->rx_buf_size;
+    const uint64_t ck_len = (uint64_t)cfg->tx_count * sizeof(cfg->tx_cookie[0]);
+
+    return Eth_Apart(cfg->tx_ring, tx_len, cfg->rx_ring, rx_len) & Eth_Apart(cfg->tx_ring, tx_len, cfg->rx_buf, buf_len) &
+           Eth_Apart(cfg->rx_ring, rx_len, cfg->rx_buf, buf_len) & Eth_Apart(cfg->tx_cookie, ck_len, cfg->tx_ring, tx_len) &
+           Eth_Apart(cfg->tx_cookie, ck_len, cfg->rx_ring, rx_len) & Eth_Apart(cfg->tx_cookie, ck_len, cfg->rx_buf, buf_len);
 }
 
 /* MDC divider code (CR field) for the eth_hclk range, MDC <= 2.5 MHz (RM Table 560) */
@@ -164,6 +194,7 @@ SPL_Status ETH_Init(ETH_Handle *h, const ETH_Config *cfg)
     SPL_REQUIRE((cfg->rx_buf_size >= ETH_RXBUF_MIN) && (cfg->rx_buf_size <= ETH_RXBUF_MAX) && ((cfg->rx_buf_size & 3U) == 0U),
                 SPL_ERR_PARAM);
     SPL_REQUIRE(((Eth_Addr(cfg->tx_ring) | Eth_Addr(cfg->rx_ring) | Eth_Addr(cfg->rx_buf)) & 3U) == 0U, SPL_ERR_PARAM);
+    SPL_REQUIRE(Eth_BlocksApart(cfg) != 0U, SPL_ERR_PARAM);
     SPL_REQUIRE((cfg->flags & ~ETH_FLAG_MASK) == 0U, SPL_ERR_PARAM);
     SPL_REQUIRE((cfg->offload & ~ETH_OFFLOAD_MASK) == 0U, SPL_ERR_PARAM);
     SPL_REQUIRE((RCC->AHB1ENR & ETH_CLKS) == ETH_CLKS, SPL_ERR_STATE);
@@ -229,12 +260,43 @@ SPL_Status ETH_Init(ETH_Handle *h, const ETH_Config *cfg)
     return ETH_SetRxFilter(cfg->flags);
 }
 
+/* Q-020 4a: W1C of the DMACSR bits in mask, then of the NIS / AIS summary whose group has no
+ * enabled source left set: RM0433 58.11.2 asks the software to clear the sticky summary each time
+ * it clears a source that set it. A summary is written only when it reads 1. A source that sets
+ * between the read and the summary write keeps its own bit. */
+static void Eth_DmaClear(uint32_t mask)
+{
+    uint32_t csr;
+    uint32_t left;
+    uint32_t sum = 0U;
+
+    ETH->DMACSR = mask;
+    csr = ETH->DMACSR;
+    left = csr & ETH->DMACIER;
+    if ((left & ETH_DMA_NORMAL) == 0U)
+    {
+        sum |= ETH_DMA_NIS;
+    }
+    if ((left & ETH_DMA_ABNORMAL) == 0U)
+    {
+        sum |= ETH_DMA_AIS;
+    }
+    sum &= csr;
+    if (sum != 0U)
+    {
+        ETH->DMACSR = sum;
+    }
+}
+
 SPL_Status ETH_Start(ETH_Handle *h)
 {
     SPL_REQUIRE(h != NULL, SPL_ERR_PARAM);
     SPL_REQUIRE(h->magic == ETH_MAGIC, SPL_ERR_STATE);
     SPL_REQUIRE(h->running == 0U, SPL_ERR_STATE);
     SPL_REQUIRE(h->rings_stale == 0U, SPL_ERR_STATE); /* ETH_Stop left the rings untouched: ETH_Init first */
+    /* Q-020 4a: TPS / RPS (and the AIS they set) left by ETH_Stop would read "process stopped"
+     * while running */
+    Eth_DmaClear(ETH_DMA_TPS | ETH_DMA_RPS);
     ETH->DMACRCR |= ETH_DMACRCR_SR;
     ETH->DMACTCR |= ETH_DMACTCR_ST;
     ETH->MACCR |= ETH_MACCR_TE | ETH_MACCR_RE;
@@ -251,6 +313,12 @@ SPL_Status ETH_Stop(ETH_Handle *h)
     SPL_REQUIRE(h != NULL, SPL_ERR_PARAM);
     SPL_REQUIRE(h->magic == ETH_MAGIC, SPL_ERR_STATE);
     SPL_REQUIRE(h->running != 0U, SPL_ERR_STATE);
+    /* protection, every level (M460 F-02, WORK_QUEUE Q-005): the ring reset at the end would hand the held buffer back to
+     * the DMA while the caller reads it. ETH_RxRelease first; nothing is written. */
+    if (h->rx_held != 0U)
+    {
+        return SPL_ERR_STATE;
+    }
 
     /* RM 58.9.5: Tx DMA off, wait for the Tx path to be idle */
     ETH->DMACTCR &= ~ETH_DMACTCR_ST;
@@ -595,7 +663,7 @@ SPL_Status ETH_GetDmaStatus(uint32_t *flags)
 SPL_Status ETH_ClearDmaStatus(uint32_t mask)
 {
     SPL_REQUIRE((mask & ~(ETH_DMA_IRQ_MASK | ETH_DMA_AIS | ETH_DMA_NIS)) == 0U, SPL_ERR_PARAM);
-    ETH->DMACSR = mask;
+    Eth_DmaClear(mask);
     return SPL_OK;
 }
 

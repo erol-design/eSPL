@@ -1301,9 +1301,9 @@ SPL_Status DMA_Flags(DMA_Channel_TypeDef *ch, uint8_t *flags);
 SPL_Status DMA_ClearFlags(DMA_Channel_TypeDef *ch, uint8_t flags);
 ```
 
-ERRATA ES0548 2.4.1: GIF (bit0) with CCR.EN = 1 -> SPL_ERR_STATE, nothing written; on an active channel clear TC/HT/TE (0xE) only, GIF after the channel is off.
+ERRATA ES0548 2.4.1: GIF (bit0) with CCR.EN = 1 -> SPL_ERR_STATE, nothing written; on an active channel clear TC/HT/TE (0xE) only, GIF after the channel is off. Transfer error (RM0444 10.4.7): clearing TE or GIF of a channel that is off with TEIF set also writes CNDTR = 0, so DMA_Enable cannot restart the faulty transfer (STATE at FULL; at FAST no transfer is served with CNDTR = 0). CPAR / CMAR and the DMAMUX request line are kept.
 
-- Caller: clear the handled TC / HT / TE flags in the channel ISR (the hardware does not clear them); GIF only after the channel is off.
+- Caller: clear the handled TC / HT / TE flags in the channel ISR (the hardware does not clear them); GIF only after the channel is off. After a transfer error: read DMA_Remaining before the clear if needed, stop the peripheral DMA request, then DMA_Init (or DMAMUX_SetRequest for another request) before DMA_Enable.
 - Level: `PARAM[F] STATE[F]`
 
 ### `DMA_Interrupts`
@@ -2009,7 +2009,7 @@ SPL_Status FLASH_CalcLatency(uint32_t hclk_hz, FLASH_RangeTypeDef range, uint32_
 
 Wait states for hclk_hz in the range (RM0444 Table 13). Above the range maximum -> PARAM.
 
-- Caller: pass the voltage range actually set in PWR_CR1.VOS.
+- Caller: pass the voltage range actually set in PWR_CR1.VOS and HCLK rounded UP to a whole Hz (RCC_GetClocks truncates: a clock a fraction of 1 Hz above a table limit needs the next wait state, RM0444 Table 13).
 - Level: `PARAM[F,r]`
 
 ### `FLASH_SetLatency`
@@ -2155,8 +2155,10 @@ SPL_Status FLASH_GetEcc(FLASH_EccTypeDef *ecc);
 SPL_Status FLASH_ClearEcc(void);
 ```
 
-- Caller: read FLASH_GetEcc first: the clear loses the latched address.
-- Level: `-`
+Clears ECCD / ECCC (both registers on dual bank), then reads them back: an event still set (the clear did not take, or a new error came) -> ERR_HW.
+
+- Caller: read FLASH_GetEcc first: the clear loses the latched address. On ERR_HW read FLASH_GetEcc again: a new event is latched.
+- Level: `HW[r]`
 
 ### `FLASH_GetFlags`
 
@@ -2173,10 +2175,10 @@ SPL_Status FLASH_GetFlags(uint32_t *flags);
 SPL_Status FLASH_ClearFlags(uint32_t mask);
 ```
 
-Write-1-to-clear of a non-empty subset of FLASH_SR_CLEARABLE.
+Write-1-to-clear of a non-empty subset of FLASH_SR_CLEARABLE, then read back: a flag of the mask still set -> ERR_HW (e.g. OPTVERR after a failed option load, RM0444 3.7.4: set again at each reset until the option bytes are fixed). OPTVERR does not block operations.
 
 - Caller: diagnose the error flags (FLASH_GetFlags) before clearing them.
-- Level: `PARAM[F]`
+- Level: `PARAM[F] HW[r]`
 
 ### `FLASH_MassEraseStart`
 
@@ -3094,7 +3096,7 @@ PWR_CR1.DBP: RTC domain write access (RTC, TAMP backup registers, RCC_BDCR).
 SPL_Status PWR_StartVoltageScaling(PWR_RangeTypeDef range, uint32_t hse_hz);
 ```
 
-Requests a voltage range; poll PWR_GetVoltageScalingStatus. To range 2: current HCLK must be <= 16 MHz (RCC_GetClocks with hse_hz) and the PLL off (PLLON = 0; configure it after the change, RCC_ConfigPll checks the range-2 limits) -> else STATE. Range 1 has no precondition.
+Requests a voltage range; poll PWR_GetVoltageScalingStatus. To range 2: current HCLK must be <= 16 MHz (exact clock from hse_hz, rounded up: 16000000.5 Hz is refused) and the PLL off (PLLON = 0; configure it after the change, RCC_ConfigPll checks the range-2 limits) -> else STATE. Range 1 has no precondition.
 
 - Caller: pass the real HSE frequency (hse_hz); poll PWR_GetVoltageScalingStatus (bounded) until ready = 1 before raising HCLK or turning the PLL on.
 - Level: `PARAM[F] STATE[F]`
@@ -3272,7 +3274,7 @@ SPL_Status RCC_ReleasePeriphReset(RCC_PeriphTypeDef periph);
 SPL_Status RCC_StartOsc(RCC_OscTypeDef osc);
 ```
 
-Oscillator on (Start) / off (Stop) / ready flag. LSE: RCC_BDCR, needs PWR DBP = 1 (else STATE). Stop of the SYSCLK source, or of the PLL source while PLLON = 1 -> STATE.
+Oscillator on (Start) / off (Stop) / ready flag. LSE: RCC_BDCR, needs PWR DBP = 1 (else STATE). Stop of the SYSCLK source, of the PLL source while PLLON = 1, of the RTC clock (RTCEN = 1) or of the kernel clock of a peripheral whose bus clock is on (CEC on HSI16 / 488 included) -> STATE.
 
 - Caller: poll RCC_GetOscReady until ready (HSE / LSE need the crystal or the bypass clock on the board; RCC_SetHseBypass before HSE). ERRATA ES0548 2.2.1: LSI is unstable as RTC or LSE CSS clock; prefer LSE.
 - Level: `PARAM[r] STATE[F] UNSUPPORTED[r]`
@@ -3323,7 +3325,7 @@ HSISYS divider (1, 2, 4 .. 128). When HSISYS is SYSCLK and the new HCLK needs mo
 SPL_Status RCC_ConfigPll(const RCC_PllConfigTypeDef *config, uint32_t hse_hz);
 ```
 
-PLL configuration (PLLON must be 0, else STATE). Limits from DS13560 Table 47 for the current voltage range (PWR_CR1.VOS): range 1 VCO 96..344 MHz, P <= 122, Q <= 128, R <= 64 MHz; range 2 VCO <= 128, P <= 40, Q <= 33, R <= 16 MHz; P/Q/R minimum 3.09/12/12 MHz. Limits are checked only for the enabled outputs; the VCO and the input are always checked.
+PLL configuration (PLLON must be 0, else STATE). Limits from DS13560 Table 47 for the current voltage range (PWR_CR1.VOS): range 1 VCO 96..344 MHz, P <= 122, Q <= 128, R <= 64 MHz; range 2 VCO <= 128, P <= 40, Q <= 33, R <= 16 MHz; P/Q/R minimum 3.09/12/12 MHz. Limits are checked only for the enabled outputs; the VCO and the input are always checked. Each limit judges the exact frequency (maximum on the up-rounded value, minimum on the truncated one).
 
 - Caller: set the voltage range (PWR VOS) before: the limits are those of the current range; start the PLL source oscillator before RCC_EnablePll.
 - Level: `PARAM[F] STATE[F] UNSUPPORTED[r]`
@@ -3345,7 +3347,7 @@ PLLON = 1; PLL source oscillator not ready, or PLLSRC = none -> STATE. Poll RCC_
 SPL_Status RCC_DisablePll(void);
 ```
 
-PLLON = 0; PLL is the SYSCLK source -> STATE.
+PLLON = 0; PLL is the SYSCLK source, or PLLP / PLLQ clocks a peripheral whose bus clock is on (kernel selectors, TIM1SEL / TIM15SEL = PLLQCLK) -> STATE.
 
 - Caller: none beyond the file-header duties.
 - Level: `STATE[F]`
@@ -3365,7 +3367,7 @@ SPL_Status RCC_GetPllReady(uint8_t *ready);
 SPL_Status RCC_SetSysclkSource(RCC_SysclkTypeDef source, uint32_t hse_hz);
 ```
 
-SYSCLK switch request (CFGR.SW). The source must be ready (PLLR: PLLRDY and PLLREN). The new HCLK must be allowed in the current voltage range and by FLASH_ACR.LATENCY, else STATE (RM0444 3.3.4: program the latency first when the frequency increases). Poll RCC_GetSysclkSource until it reports the new source.
+SYSCLK switch request (CFGR.SW). The source must be ready (PLLR: PLLRDY and PLLREN). The new HCLK (exact, rounded up) must be allowed in the current voltage range and by FLASH_ACR.LATENCY, else STATE (RM0444 3.3.4: program the latency first when the frequency increases). Poll RCC_GetSysclkSource until it reports the new source.
 
 - Caller: FLASH_SetLatency first when HCLK rises; poll RCC_GetSysclkSource until it reports the new source; after a drop lower the latency; clock-derived settings (baud rates, SysTick reload) are not updated.
 - Level: `PARAM[F] STATE[F,r]`
@@ -3407,9 +3409,9 @@ PPRE: 1, 2, 4, 8, 16. ERRATA ES0487 2.6.6 (family, see stm32g0_tim.h): on G030..
 SPL_Status RCC_GetClocks(uint32_t hse_hz, RCC_ClocksTypeDef *clocks);
 ```
 
-Current clocks from SWS, HSIDIV, PLLCFGR, HPRE and PPRE.
+Current clocks from SWS, HSIDIV, PLLCFGR, HPRE and PPRE; each division is truncated to a whole Hz (the PLL output and HCLK can be fractional).
 
-- Caller: none beyond the file-header duties.
+- Caller: for a limit check (FLASH_CalcLatency, "clock <= limit") round the clock up, not down (a clock a fraction of 1 Hz above a limit reads as the limit).
 - Level: `PARAM[F] STATE[r]`
 
 ### `RCC_SetKernelClock`
@@ -3802,10 +3804,10 @@ Clear RSF (e.g. after Stop/Standby wakeup), then poll RTC_SyncReady.
 SPL_Status RTC_GetTimeDate(RTC_TimeTypeDef *time, RTC_DateTypeDef *date);
 ```
 
-RTCCLK check (GetTimeDate with BYPSHAD = 0, AlarmAConfig, WakeupConfig, WakeupEnable): when the awaited RSF/ALRAWF/WUTWF flag is 0 and RTCCLK is absent (RCC_BDCR.RTCEN = 0, RTCSEL = 00 or the selected oscillator off) the result is STATE instead of WOULD_BLOCK: the flag can never set. Selected oscillator on but not ready (starting) stays WOULD_BLOCK. Consistent read: TR then DR. BYPSHAD = 0: RSF must be set (else WOULD_BLOCK). BYPSHAD = 1: TR/DR are read twice; a mismatch returns WOULD_BLOCK (retry).
+RTCCLK check (GetTimeDate with BYPSHAD = 0, AlarmAConfig, WakeupConfig, WakeupEnable): when the awaited RSF/ALRAWF/WUTWF flag is 0 and RTCCLK is absent (RCC_BDCR.RTCEN = 0, RTCSEL = 00 or the selected oscillator off) the result is STATE instead of WOULD_BLOCK: the flag can never set. Selected oscillator on but not ready (starting) stays WOULD_BLOCK. Consistent read: TR then DR. BYPSHAD = 0: RSF must be set (else WOULD_BLOCK). BYPSHAD = 1: TR/DR are read twice; a mismatch returns WOULD_BLOCK (retry). DR.WDU = 000 (forbidden, RM0444 30.6.2; never written by RTC_SetDate) -> HW, outputs unchanged.
 
-- Caller: none beyond the file-header duties.
-- Level: `PARAM[F] STATE[F,r] WOULD_BLOCK[r]`
+- Caller: on HW set the date again (RTC_SetDate).
+- Level: `PARAM[F] STATE[F,r] HW[r] WOULD_BLOCK[r]`
 
 ### `RTC_AlarmAConfig`
 
@@ -5005,7 +5007,7 @@ USART / LPUART driver for STM32G0 (RM0444 Rev 6 sections 33 and 34), ported from
 SPL_Status USART_Init(USART_TypeDef *instance, const USART_InitTypeDef *cfg);
 ```
 
-Legacy asynchronous 8N1 x16 for USART1..6 (no FIFO, parity, flow control or interrupts). LPUART1/2 -> SPL_ERR_PARAM (BRR formula differs): use USART_InitEx. Not concurrency-safe; only initialize with the peripheral disabled.
+Legacy asynchronous 8N1 x16 for USART1..6 (no FIFO, parity, flow control or interrupts). LPUART1/2 -> SPL_ERR_PARAM (BRR formula differs): use USART_InitEx. Not concurrency-safe; only initialize with the peripheral disabled. Divider as USART_InitEx (nearest rate); outside 16..65535 -> PARAM.
 
 - Caller: none beyond the file-header duties (kernel_hz from RCC_GetUsartKernelClock; this API sets UE = 1 itself).
 - Level: `PARAM[F] STATE[F]`
@@ -5076,7 +5078,7 @@ SPL_Status USART_TxComplete(USART_TypeDef *instance, uint8_t *complete);
 SPL_Status USART_InitEx(USART_TypeDef *instance, const USART_InitExTypeDef *cfg);
 ```
 
-UE=0 only. Writes CR1 (M, PCE, PS, OVER8, TE, RE; everything else 0 incl. FIFOEN, DEAT/DEDT and interrupt enables), CR2 (STOP + options; rest 0), CR3 (RTSE/CTSE/HDSEL; rest 0), PRESC (not on BASIC), BRR. Leaves UE=0: call USART_FifoConfig / USART_DriverEnableConfig if needed, then USART_Enable. Accepts LPUART1/2 (BRR = round(256*f/baud), 0x300..0xFFFFF). ERRATA ES0548 2.13.1: LPUART1/2 with BRR in 0x301..0x3FF and BRR & 0xFF != 0 (kernel/baud ratio non-integer in 3..4, e.g. 32768 Hz / 9600 Bd) -> PARAM, no write; raise the kernel clock or lower the baud.
+UE=0 only. Writes CR1 (M, PCE, PS, OVER8, TE, RE; everything else 0 incl. FIFOEN, DEAT/DEDT and interrupt enables), CR2 (STOP + options; rest 0), CR3 (RTSE/CTSE/HDSEL; rest 0), PRESC (not on BASIC), BRR. Leaves UE=0: call USART_FifoConfig / USART_DriverEnableConfig if needed, then USART_Enable. Accepts LPUART1/2 (BRR 0x300..0xFFFFF). Each divider is the one of the two next to the ideal value whose rate is nearer to baudrate (equal error: the smaller); a nearest divider outside the range is PARAM, never clamped. ERRATA ES0548 2.13.1: LPUART1/2 with BRR in 0x301..0x3FF and BRR & 0xFF != 0 (kernel/baud ratio non-integer in 3..4, e.g. 32768 Hz / 9600 Bd) -> PARAM, no write; raise the kernel clock or lower the baud.
 
 - Caller: none beyond the file-header duties (kernel_hz is the kernel clock before PRESC).
 - Level: `PARAM[F] STATE[F] UNSUPPORTED[F]`

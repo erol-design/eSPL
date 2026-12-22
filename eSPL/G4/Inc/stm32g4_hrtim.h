@@ -179,9 +179,11 @@ extern "C"
     /* Level: PARAM[F] STATE[r] UNSUPPORTED[r] */
     SPL_Status HRTIM_DeadTimeConfig(uint32_t timer, const HRTIM_DeadTimeTypeDef *cfg);
     /* Software set (active=1, SETxyR.SST) or reset (active=0, RSTxyR.SRT) of one output; the
-     * trigger bit self-clears. Works with the counter stopped (RM 28.3.24).
+     * trigger bit self-clears. Works with the counter stopped (RM 28.3.24). Output 2 while the
+     * timer has dead time (OUTxR.DTEN = 1) -> STATE, no write: SETx2R / RSTx2R are not
+     * significant then (RM 28.3.4); output 1 is the reference and forces the pair.
      * Caller: none beyond the file-header duties. */
-    /* Level: PARAM[F] UNSUPPORTED[r] */
+    /* Level: PARAM[F] STATE[r] UNSUPPORTED[r] */
     SPL_Status HRTIM_ForceOutput(uint32_t timer, uint32_t output, uint8_t active);
     /* mask = HRTIM_OUTPUT_BIT(...) set, 1..0xFFF. OENR / ODISR = mask (writing 0 has no effect).
      * Caller: GPIO AF set and the output start state forced (HRTIM_ForceOutput) before enabling

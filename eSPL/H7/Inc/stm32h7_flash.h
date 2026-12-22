@@ -108,8 +108,10 @@ SPL_Status FLASH_GetSize(uint32_t *total_bytes, uint32_t *bank_bytes);
 /* Level: PARAM[F,r] */
 SPL_Status FLASH_GetEccStatus(FLASH_Bank bank, FLASH_EccStatus *st);
 
-/* flags: non-empty subset of FLASH_ECC_SINGLE | FLASH_ECC_DOUBLE. Single write to FLASH_CCRx. */
-/* Level: PARAM[F,r] */
+/* flags: non-empty subset of FLASH_ECC_SINGLE | FLASH_ECC_DOUBLE. Single write to FLASH_CCRx, then
+ * one SRx read. HW (Q-020 2c, every level): a requested flag reads 1 again after the clear (a new
+ * ECC error, e.g. the failing word is read again); the caller sees it instead of a false OK. */
+/* Level: PARAM[F,r] HW[r] */
 SPL_Status FLASH_ClearEccFlags(FLASH_Bank bank, uint32_t flags);
 
 /* ---- v0.4B program / erase (Docs/v0.4B_FLASH_PROG_CONTRACT.md) ---- */
@@ -168,8 +170,10 @@ SPL_Status FLASH_GetOpFlags(FLASH_Bank bank, uint32_t *flags);
 
 /* FLP-4. flags: non-empty subset of FLASH_OPF_CLEARABLE. Single CCRx write with only the requested
  * CLR bits, then one SRx read. BUSY: QW, BSY or WBNE set (clearing a flag of a running operation
- * could hide its error). Recovery order: FLASH_StopOperation, then FLASH_ClearOpFlags. */
-/* Level: PARAM[F,r] BUSY[r] */
+ * could hide its error). HW (Q-020 2c, every level): a requested flag reads 1 again after the
+ * clear (e.g. RDSERR / RDPERR of a read of a protected area that goes on: the Start / Poll gates
+ * do not re-check those two). Recovery order: FLASH_StopOperation, then FLASH_ClearOpFlags. */
+/* Level: PARAM[F,r] HW[r] BUSY[r] */
 SPL_Status FLASH_ClearOpFlags(FLASH_Bank bank, uint32_t flags);
 
 /* FLP-5. Erases one 128 KB sector (sector 0..7; xG parts have 4 sectors per bank). Order of the

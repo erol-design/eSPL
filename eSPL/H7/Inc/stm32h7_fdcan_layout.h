@@ -121,8 +121,9 @@ uint32_t FDCAN_BitTimingValid(uint32_t phase, const FDCAN_BitTiming *t);
 
 /* FDCAN-3. Finds a prescaler, segments and sjw for tq_hz (the time quantum clock: the FDCAN
  * kernel clock after the CCU divider, never above pclk1) so that tq_hz / (prescaler * (1 + seg1 +
- * seg2)) equals bitrate EXACTLY (CAN-02e). The sample point is the nearest to sample_point_permille
- * (500..950) among the exact solutions with the longest bit time. PARAM (out untouched, nothing
+ * seg2)) equals bitrate EXACTLY (CAN-02e). Every exact bit length is tried with its split moved into the segment
+ * limits of the phase; the sample point nearest to sample_point_permille (500..950) over all of them wins, an equal
+ * one keeps the longer bit time (smaller prescaler) (2026-12-21, M460-001 propagation). PARAM (out untouched, nothing
  * written): NULL out; phase above 1; tq_hz or bitrate 0; sample_point_permille outside 500..950; no
  * exact solution. On success *actual_bitrate (if not NULL) equals bitrate. */
 /* Level: PARAM[r] */

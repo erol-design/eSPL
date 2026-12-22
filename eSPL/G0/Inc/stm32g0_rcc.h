@@ -171,7 +171,9 @@ SPL_Status RCC_AssertPeriphReset(RCC_PeriphTypeDef periph);
 SPL_Status RCC_ReleasePeriphReset(RCC_PeriphTypeDef periph);
 
 /* Oscillator on (Start) / off (Stop) / ready flag. LSE: RCC_BDCR, needs PWR DBP = 1 (else
- * STATE). Stop of the SYSCLK source, or of the PLL source while PLLON = 1 -> STATE. */
+ * STATE). Stop of the SYSCLK source, of the PLL source while PLLON = 1, of the RTC clock (RTCEN =
+ * 1) or of the kernel clock of a peripheral whose bus clock is on (CEC on HSI16 / 488 included)
+ * -> STATE. */
 /* Caller: poll RCC_GetOscReady until ready (HSE / LSE need the crystal or the bypass clock on
  * the board; RCC_SetHseBypass before HSE). ERRATA ES0548 2.2.1: LSI is unstable as RTC or LSE
  * CSS clock; prefer LSE. */
@@ -200,7 +202,8 @@ SPL_Status RCC_SetHsiDiv(uint32_t divider);
 /* PLL configuration (PLLON must be 0, else STATE). Limits from DS13560 Table 47 for the current
  * voltage range (PWR_CR1.VOS): range 1 VCO 96..344 MHz, P <= 122, Q <= 128, R <= 64 MHz;
  * range 2 VCO <= 128, P <= 40, Q <= 33, R <= 16 MHz; P/Q/R minimum 3.09/12/12 MHz. Limits are
- * checked only for the enabled outputs; the VCO and the input are always checked. */
+ * checked only for the enabled outputs; the VCO and the input are always checked. Each limit
+ * judges the exact frequency (maximum on the up-rounded value, minimum on the truncated one). */
 /* Caller: set the voltage range (PWR VOS) before: the limits are those of the current range;
  * start the PLL source oscillator before RCC_EnablePll. */
 /* Level: PARAM[F] STATE[F] UNSUPPORTED[r] */
@@ -209,7 +212,8 @@ SPL_Status RCC_ConfigPll(const RCC_PllConfigTypeDef *config, uint32_t hse_hz);
 /* Caller: poll RCC_GetPllReady until 1 before RCC_SetSysclkSource(RCC_SYSCLK_PLLR). */
 /* Level: STATE[F] */
 SPL_Status RCC_EnablePll(void);
-/* PLLON = 0; PLL is the SYSCLK source -> STATE. */
+/* PLLON = 0; PLL is the SYSCLK source, or PLLP / PLLQ clocks a peripheral whose bus clock is on
+ * (kernel selectors, TIM1SEL / TIM15SEL = PLLQCLK) -> STATE. */
 /* Caller: none beyond the file-header duties. */
 /* Level: STATE[F] */
 SPL_Status RCC_DisablePll(void);
@@ -218,7 +222,8 @@ SPL_Status RCC_DisablePll(void);
 SPL_Status RCC_GetPllReady(uint8_t *ready);
 
 /* SYSCLK switch request (CFGR.SW). The source must be ready (PLLR: PLLRDY and PLLREN). The new
- * HCLK must be allowed in the current voltage range and by FLASH_ACR.LATENCY, else STATE
+ * HCLK (exact, rounded up) must be allowed in the current voltage range and by FLASH_ACR.LATENCY,
+ * else STATE
  * (RM0444 3.3.4: program the latency first when the frequency increases). Poll
  * RCC_GetSysclkSource until it reports the new source. */
 /* Caller: FLASH_SetLatency first when HCLK rises; poll RCC_GetSysclkSource until it reports the
@@ -241,8 +246,10 @@ SPL_Status RCC_SetAhbPrescaler(uint32_t divider, uint32_t hse_hz);
  * 2.6.6); PCLK-derived settings (baud rates) are not updated. */
 /* Level: PARAM[r] */
 SPL_Status RCC_SetApbPrescaler(uint32_t divider);
-/* Current clocks from SWS, HSIDIV, PLLCFGR, HPRE and PPRE. */
-/* Caller: none beyond the file-header duties. */
+/* Current clocks from SWS, HSIDIV, PLLCFGR, HPRE and PPRE; each division is truncated to a whole
+ * Hz (the PLL output and HCLK can be fractional). */
+/* Caller: for a limit check (FLASH_CalcLatency, "clock <= limit") round the clock up, not down
+ * (a clock a fraction of 1 Hz above a limit reads as the limit). */
 /* Level: PARAM[F] STATE[r] */
 SPL_Status RCC_GetClocks(uint32_t hse_hz, RCC_ClocksTypeDef *clocks);
 

@@ -52,8 +52,9 @@ typedef enum
 /* Level: PARAM[F] STATE[F] UNSUPPORTED[F] */
 SPL_Status EXTI_LineConfig(uint32_t line, EXTI_Trigger trigger, uint32_t mode);
 /* EXTI-2. IMR and EMR bits are cleared first (the CPU is no longer notified), then the RTSR / FTSR
- * bits of a configurable line. PR, SWIER and D3PMR / D3PCR are untouched. Whether PR is cleared by
- * closing the edges is not given by the RM (HW-141): do not rely on it, call EXTI_ClearPending.
+ * bits of a configurable line. PR, SWIER and D3PMR / D3PCR are untouched. RM0433 20.6.21 says a
+ * CPUPR bit is also cleared "by changing the sensitivity of the edge detector", but on the board
+ * the pending bit stayed set after this call (HW-141, 2026-11-21): call EXTI_ClearPending.
  * Direct line: the masks only. Idempotent. PARAM: line above 88. UNSUPPORTED: reserved lines. */
 /* Level: PARAM[F] UNSUPPORTED[F] */
 SPL_Status EXTI_DisableLine(uint32_t line);

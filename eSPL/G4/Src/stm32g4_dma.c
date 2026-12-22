@@ -114,10 +114,24 @@ SPL_Status DMA_Enable(DMA_Channel_TypeDef *ch, uint8_t enable)
     if (enable != 0U)
     {
         ch->CCR |= DMA_CCR_EN;
+        /* Read back (Q-020 7b, M460 945fc4a1 propagation): RM0440 12.4.7 ignores the EN write
+         * while TEIF is set (the stale-flag check above is FULL only) and clears EN on a transfer
+         * error; EN = 0 here means the channel does not run. */
+        if ((ch->CCR & DMA_CCR_EN) == 0U)
+        {
+            return SPL_ERR_HW;
+        }
     }
     else
     {
         ch->CCR &= ~DMA_CCR_EN;
+        /* Read back: EN still 1 -> BUSY, the channel ends the running beat by itself and the
+         * caller must not reuse CPAR / CMAR / CNDTR yet (RM0440 12.4.4; same code as DMA_DeInit,
+         * METHOD 1.14). */
+        if ((ch->CCR & DMA_CCR_EN) != 0U)
+        {
+            return SPL_BUSY; /* disable read-back */
+        }
     }
     return SPL_OK;
 }

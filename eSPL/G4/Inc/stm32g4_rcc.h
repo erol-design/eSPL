@@ -273,9 +273,9 @@ extern "C"
     /* Clears the ON bit. HSI16/HSE: STATE if selected (SW or SWS) as SYSCLK or the
      * PLL source while the PLL is on (PLLON or PLLRDY). LSI: OK means LSION=0 only;
      * IWDG, RTC or LSE CSS keep LSI running (LSIRDY stays 1, RM0440 7.4.28).
-     * Kernel clocks of clocked peripherals and the RTC clock are checked (STATE).
-     * Caller: MCO and CRS users are not checked: stop them first; LSI: confirm with
-     * RCC_GetOscReady more than 3 LSI cycles later. */
+     * Kernel clocks of clocked peripherals, the RTC clock, MCO (CFGR.MCOSEL), LSCO (LSI) and a
+     * counting CRS (CRSEN and CEN, HSI48) are checked (STATE).
+     * Caller: LSI: confirm with RCC_GetOscReady more than 3 LSI cycles later. */
     /* Level: PARAM[r] STATE[r] */
     SPL_Status RCC_StopOsc(RCC_OscTypeDef osc);
     /* *ready = RDY bit (always written). STATE when the oscillator is off and not
@@ -305,9 +305,8 @@ extern "C"
     /* Level: STATE[r] BUSY[r] */
     SPL_Status RCC_EnablePll(void);
     /* Clears PLLON; STATE while the PLL is SYSCLK (SW or SWS), or while PLLP/PLLQ is the kernel
-     * clock of a peripheral whose bus clock is enabled.
-     * Caller: wait for RCC_GetPllReady = 0 before RCC_ConfigPll (else BUSY); MCO from the PLL
-     * is not checked. */
+     * clock of a peripheral whose bus clock is enabled, or while MCO selects PLLCLK.
+     * Caller: wait for RCC_GetPllReady = 0 before RCC_ConfigPll (else BUSY). */
     /* Level: STATE[r] */
     SPL_Status RCC_DisablePll(void);
     /* *ready = PLLRDY (always written). STATE when PLLON=0 and PLLRDY=0.

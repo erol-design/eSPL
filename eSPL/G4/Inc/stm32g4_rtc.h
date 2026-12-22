@@ -133,7 +133,9 @@ extern "C"
     SPL_Status RTC_ClockConfig(uint32_t source);
     /* DESTRUCTIVE: pulses BDRST. Loses RTC calendar/alarms/wakeup/prescaler, all TAMP
      * backup registers, LSE on/drive/bypass, RTCSEL and RTCEN. LSCOEN/LSCOSEL are kept
-     * (not reset by BDRST). key must be RTC_BDRST_KEY.
+     * (not reset by BDRST). key must be RTC_BDRST_KEY. STATE (no write) while LSE runs and
+     * another user needs it: the kernel clock of a clocked USARTx / UARTx / LPUART1 / LPTIM1
+     * (CCIPR selector 11), MCO (MCOSEL = LSE) or LSCO (LSCOEN, LSCOSEL = LSE).
      * ERRATA ES0431 2.2.5 / ES0430 2.2.5 / ES0523 2.2.3: does not clear LSCO bits; for the
      * erratum's boot-time erase use RTC_BackupDomainFullReset.
      * Caller: save what the application needs first; afterwards restart LSE, RTC_ClockConfig
@@ -143,7 +145,7 @@ extern "C"
     /* DESTRUCTIVE, ERRATA ES0431 2.2.5 / ES0430 2.2.5 / ES0523 2.2.3 workaround step 3c: BDCR =
      * BDRST only (0x0001 0000), read back, BDCR = 0. Clears everything RTC_BackupDomainReset clears
      * plus LSCOEN/LSCOSEL. key must be RTC_BDRST_FULL_KEY (RTC_BDRST_KEY -> PARAM);
-     * DBP = 0 -> STATE.
+     * DBP = 0 -> STATE; LSE users as RTC_BackupDomainReset (LSCO excluded: cleared here) -> STATE.
      * Caller: decide that the boot follows a power-on (BORRSTF, backup register marker/CRC,
      * tamper flags) and clear the reset flags with RMVF (RCC); afterwards restart LSE,
      * RTC_ClockConfig and the calendar. */
@@ -210,8 +212,10 @@ extern "C"
      * Selected oscillator on but not ready (starting) stays WOULD_BLOCK. */
     /* Consistent read: TR then DR. BYPSHAD = 0: RSF must be set (else WOULD_BLOCK).
      * BYPSHAD = 1: TR/DR are read twice; a mismatch returns WOULD_BLOCK (retry).
-     * Caller: retry WOULD_BLOCK with a bound. */
-    /* Level: PARAM[F] STATE[r] WOULD_BLOCK[r] */
+     * DR.WDU = 000 (forbidden, RM0440 37.6.2; never written by RTC_SetDate) -> HW, outputs
+     * unchanged.
+     * Caller: retry WOULD_BLOCK with a bound; on HW set the date again (RTC_SetDate). */
+    /* Level: PARAM[F] STATE[r] HW[r] WOULD_BLOCK[r] */
     SPL_Status RTC_GetTimeDate(RTC_TimeTypeDef *time, RTC_DateTypeDef *date);
 
     /* --- Alarm A --- */

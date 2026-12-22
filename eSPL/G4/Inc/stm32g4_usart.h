@@ -72,7 +72,7 @@ extern "C"
      * @param[in] cfg      Configuration; read during the call.
      * @retval SPL_OK        Configuration applied, UE set.
      * @retval SPL_ERR_PARAM Invalid instance (LPUART1 included), NULL cfg, zero clock or rate,
-     *                       divider outside 16..65535.
+     *                       nearest-rate divider (as USART_InitEx) outside 16..65535.
      * @retval SPL_ERR_STATE UE already set.
      */
     /* Level: PARAM[F] STATE[F] */
@@ -265,7 +265,9 @@ extern "C"
      * enables included, 0), CR2 (STOP + options; the rest 0), CR3 (RTSE/CTSE/HDSEL; the rest
      * 0), PRESC and BRR are written; mode settings made earlier are erased. UE stays 0: if
      * needed USART_FifoConfig / USART_DriverEnableConfig / mode settings, then USART_Enable.
-     * LPUART1 is accepted (BRR = round(256*f/baud), 0x300..0xFFFFF).
+     * LPUART1 is accepted (BRR 0x300..0xFFFFF). Each divider is the one of the two next to the
+     * ideal value whose rate is nearer to baudrate (equal error: the smaller); a nearest divider
+     * outside the range is PARAM, never clamped.
      * Bound: the BRR computation uses a 64-bit division (a library call on Cortex-M4).
      *
      * ERRATA ES0431 2.13.1 / ES0430 2.17.1 / ES0523 2.13.1: on LPUART1, BRR 0x301..0x3FF with

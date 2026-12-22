@@ -918,10 +918,10 @@ SPL_Status DMA_Init(DMA_Channel_TypeDef *ch, const DMA_InitTypeDef *cfg);
 SPL_Status DMA_Enable(DMA_Channel_TypeDef *ch, uint8_t enable);
 ```
 
-enable=1: STATE when CNDTR=0 or (v0.13.4) a stale TC/HT/TE flag of this channel is set (clear it with DMA_ClearFlags). enable=0 clears CCR.EN only; DMA_DeInit resets the channel.
+enable=1: STATE when CNDTR=0 or (v0.13.4) a stale TC/HT/TE flag of this channel is set (clear it with DMA_ClearFlags). enable=1 reads EN back: 0 -> ERR_HW (the hardware ignores EN while TEIF is set, at FAST unchecked, or a transfer error cleared it at once; Q-020 7b). enable=0 clears CCR.EN only and reads it back: still 1 -> BUSY (call again), as DMA_DeInit; DMA_DeInit resets the channel.
 
 - Caller: enable=1: keep the buffer valid until TC (circular: until the channel is disabled), then enable the peripheral request. enable=0 stops a running transfer: DMA_Remaining tells how many items were not moved.
-- Level: `PARAM[F,r] STATE[F]`
+- Level: `PARAM[F,r] STATE[F] HW[r] BUSY[r]`
 
 ### `DMA_DeInit`
 
@@ -1554,7 +1554,7 @@ SPL_Status FLASH_CalcLatency(uint32_t hclk_hz, FLASH_RangeTypeDef range, uint32_
 
 Wait states required for hclk_hz in the given range (pure calculation).
 
-- Caller: pass the VCORE range actually set in PWR (not read here).
+- Caller: pass the VCORE range actually set in PWR (not read here) and HCLK rounded up to a whole Hz: RCC_GetClocks truncates a fractional PLL / HPRE result, which at a table limit gives one wait state too few (M460-015 lesson, WORK_QUEUE Q-014).
 - Level: `PARAM[F,r]`
 
 ### `FLASH_SetLatency`
@@ -1693,10 +1693,10 @@ Raw SR (BSY and all flags).
 SPL_Status FLASH_ClearFlags(uint32_t mask);
 ```
 
-W1C clear of a non-empty subset of FLASH_SR_CLEARABLE.
+W1C clear of a non-empty subset of FLASH_SR_CLEARABLE; SR read back: ERR_HW when a flag of mask is still set (raised again, Q-020 2b).
 
 - Caller: diagnose the error flags (FLASH_GetFlags) before clearing them.
-- Level: `PARAM[F]`
+- Level: `PARAM[F] HW[r]`
 
 ### `FLASH_GetEcc`
 
@@ -1715,8 +1715,10 @@ v0.13.4 (issue #12): ECC diagnosis. A double error (ECCD) raises the NMI; the CM
 SPL_Status FLASH_ClearEcc(void);
 ```
 
+ECCR read back: ERR_HW when an ECC flag is still set (a new error latched, Q-020 2b).
+
 - Caller: read FLASH_GetEcc first: the clear loses the latched address.
-- Level: `-`
+- Level: `HW[r]`
 
 
 ## stm32g4_fmac.h
@@ -2164,10 +2166,10 @@ Timer stopped, both outputs of the timer disabled and no DTxR lock bit set, else
 SPL_Status HRTIM_ForceOutput(uint32_t timer, uint32_t output, uint8_t active);
 ```
 
-Software set (active=1, SETxyR.SST) or reset (active=0, RSTxyR.SRT) of one output; the trigger bit self-clears. Works with the counter stopped (RM 28.3.24).
+Software set (active=1, SETxyR.SST) or reset (active=0, RSTxyR.SRT) of one output; the trigger bit self-clears. Works with the counter stopped (RM 28.3.24). Output 2 while the timer has dead time (OUTxR.DTEN = 1) -> STATE, no write: SETx2R / RSTx2R are not significant then (RM 28.3.4); output 1 is the reference and forces the pair.
 
 - Caller: none beyond the file-header duties.
-- Level: `PARAM[F] UNSUPPORTED[r]`
+- Level: `PARAM[F] STATE[r] UNSUPPORTED[r]`
 
 ### `HRTIM_OutputEnable`
 
@@ -3480,9 +3482,9 @@ SPL_Status RCC_StartOsc(RCC_OscTypeDef osc);
 SPL_Status RCC_StopOsc(RCC_OscTypeDef osc);
 ```
 
-Clears the ON bit. HSI16/HSE: STATE if selected (SW or SWS) as SYSCLK or the PLL source while the PLL is on (PLLON or PLLRDY). LSI: OK means LSION=0 only; IWDG, RTC or LSE CSS keep LSI running (LSIRDY stays 1, RM0440 7.4.28). Kernel clocks of clocked peripherals and the RTC clock are checked (STATE).
+Clears the ON bit. HSI16/HSE: STATE if selected (SW or SWS) as SYSCLK or the PLL source while the PLL is on (PLLON or PLLRDY). LSI: OK means LSION=0 only; IWDG, RTC or LSE CSS keep LSI running (LSIRDY stays 1, RM0440 7.4.28). Kernel clocks of clocked peripherals, the RTC clock, MCO (CFGR.MCOSEL), LSCO (LSI) and a counting CRS (CRSEN and CEN, HSI48) are checked (STATE).
 
-- Caller: MCO and CRS users are not checked: stop them first; LSI: confirm with RCC_GetOscReady more than 3 LSI cycles later.
+- Caller: LSI: confirm with RCC_GetOscReady more than 3 LSI cycles later.
 - Level: `PARAM[r] STATE[r]`
 
 ### `RCC_GetOscReady`
@@ -3535,9 +3537,9 @@ Sets PLLON; source oscillator must be ready (on, not ready -> BUSY; off -> STATE
 SPL_Status RCC_DisablePll(void);
 ```
 
-Clears PLLON; STATE while the PLL is SYSCLK (SW or SWS), or while PLLP/PLLQ is the kernel clock of a peripheral whose bus clock is enabled.
+Clears PLLON; STATE while the PLL is SYSCLK (SW or SWS), or while PLLP/PLLQ is the kernel clock of a peripheral whose bus clock is enabled, or while MCO selects PLLCLK.
 
-- Caller: wait for RCC_GetPllReady = 0 before RCC_ConfigPll (else BUSY); MCO from the PLL is not checked.
+- Caller: wait for RCC_GetPllReady = 0 before RCC_ConfigPll (else BUSY).
 - Level: `STATE[r]`
 
 ### `RCC_GetPllReady`
@@ -3884,7 +3886,7 @@ Select RTCCLK and set RTCEN. RTCSEL can be set only once: a different source tha
 SPL_Status RTC_BackupDomainReset(uint32_t key);
 ```
 
-DESTRUCTIVE: pulses BDRST. Loses RTC calendar/alarms/wakeup/prescaler, all TAMP backup registers, LSE on/drive/bypass, RTCSEL and RTCEN. LSCOEN/LSCOSEL are kept (not reset by BDRST). key must be RTC_BDRST_KEY. ERRATA ES0431 2.2.5 / ES0430 2.2.5 / ES0523 2.2.3: does not clear LSCO bits; for the erratum's boot-time erase use RTC_BackupDomainFullReset.
+DESTRUCTIVE: pulses BDRST. Loses RTC calendar/alarms/wakeup/prescaler, all TAMP backup registers, LSE on/drive/bypass, RTCSEL and RTCEN. LSCOEN/LSCOSEL are kept (not reset by BDRST). key must be RTC_BDRST_KEY. STATE (no write) while LSE runs and another user needs it: the kernel clock of a clocked USARTx / UARTx / LPUART1 / LPTIM1 (CCIPR selector 11), MCO (MCOSEL = LSE) or LSCO (LSCOEN, LSCOSEL = LSE). ERRATA ES0431 2.2.5 / ES0430 2.2.5 / ES0523 2.2.3: does not clear LSCO bits; for the erratum's boot-time erase use RTC_BackupDomainFullReset.
 
 - Caller: save what the application needs first; afterwards restart LSE, RTC_ClockConfig and the calendar.
 - Level: `PARAM[r] STATE[r]`
@@ -3895,7 +3897,7 @@ DESTRUCTIVE: pulses BDRST. Loses RTC calendar/alarms/wakeup/prescaler, all TAMP 
 SPL_Status RTC_BackupDomainFullReset(uint32_t key);
 ```
 
-DESTRUCTIVE, ERRATA ES0431 2.2.5 / ES0430 2.2.5 / ES0523 2.2.3 workaround step 3c: BDCR = BDRST only (0x0001 0000), read back, BDCR = 0. Clears everything RTC_BackupDomainReset clears plus LSCOEN/LSCOSEL. key must be RTC_BDRST_FULL_KEY (RTC_BDRST_KEY -> PARAM); DBP = 0 -> STATE.
+DESTRUCTIVE, ERRATA ES0431 2.2.5 / ES0430 2.2.5 / ES0523 2.2.3 workaround step 3c: BDCR = BDRST only (0x0001 0000), read back, BDCR = 0. Clears everything RTC_BackupDomainReset clears plus LSCOEN/LSCOSEL. key must be RTC_BDRST_FULL_KEY (RTC_BDRST_KEY -> PARAM); DBP = 0 -> STATE; LSE users as RTC_BackupDomainReset (LSCO excluded: cleared here) -> STATE.
 
 - Caller: decide that the boot follows a power-on (BORRSTF, backup register marker/CRC, tamper flags) and clear the reset flags with RMVF (RCC); afterwards restart LSE, RTC_ClockConfig and the calendar.
 - Level: `PARAM[r] STATE[r]`
@@ -4038,10 +4040,10 @@ Clear RSF (e.g. after Stop/Standby wakeup), then poll RTC_SyncReady.
 SPL_Status RTC_GetTimeDate(RTC_TimeTypeDef *time, RTC_DateTypeDef *date);
 ```
 
-RTCCLK check (GetTimeDate with BYPSHAD = 0, AlarmAConfig, WakeupConfig, WakeupEnable): when the awaited RSF/ALRAWF/WUTWF flag is 0 and RTCCLK is absent (RCC_BDCR.RTCEN = 0, RTCSEL = 00 or the selected oscillator off) the result is STATE instead of WOULD_BLOCK: the flag can never set. Selected oscillator on but not ready (starting) stays WOULD_BLOCK. Consistent read: TR then DR. BYPSHAD = 0: RSF must be set (else WOULD_BLOCK). BYPSHAD = 1: TR/DR are read twice; a mismatch returns WOULD_BLOCK (retry).
+RTCCLK check (GetTimeDate with BYPSHAD = 0, AlarmAConfig, WakeupConfig, WakeupEnable): when the awaited RSF/ALRAWF/WUTWF flag is 0 and RTCCLK is absent (RCC_BDCR.RTCEN = 0, RTCSEL = 00 or the selected oscillator off) the result is STATE instead of WOULD_BLOCK: the flag can never set. Selected oscillator on but not ready (starting) stays WOULD_BLOCK. Consistent read: TR then DR. BYPSHAD = 0: RSF must be set (else WOULD_BLOCK). BYPSHAD = 1: TR/DR are read twice; a mismatch returns WOULD_BLOCK (retry). DR.WDU = 000 (forbidden, RM0440 37.6.2; never written by RTC_SetDate) -> HW, outputs unchanged.
 
-- Caller: retry WOULD_BLOCK with a bound.
-- Level: `PARAM[F] STATE[r] WOULD_BLOCK[r]`
+- Caller: retry WOULD_BLOCK with a bound; on HW set the date again (RTC_SetDate).
+- Level: `PARAM[F] STATE[r] HW[r] WOULD_BLOCK[r]`
 
 ### `RTC_AlarmAConfig`
 
@@ -5178,7 +5180,7 @@ SPL_Status USART_Init(USART_TypeDef *instance, const USART_InitTypeDef *cfg);
 
 @brief Sets up and enables the legacy asynchronous 8N1 mode. USART1/2/3, UART4/5 (when CMSIS defines them). CR1, CR2, CR3, PRESC and BRR are rewritten: 8N1, x16 oversampling, no FIFO / parity / flow control / interrupts; the receive error flags are cleared, TE, RE and UE are set. LPUART1 is not accepted (different BRR formula; use USART_InitEx).
 
-- Caller: none beyond the file-header duties (this API sets UE = 1 itself). @param[in] instance USART instance. @param[in] cfg      Configuration; read during the call. @retval SPL_OK        Configuration applied, UE set. @retval SPL_ERR_PARAM Invalid instance (LPUART1 included), NULL cfg, zero clock or rate,                       divider outside 16..65535. @retval SPL_ERR_STATE UE already set.
+- Caller: none beyond the file-header duties (this API sets UE = 1 itself). @param[in] instance USART instance. @param[in] cfg      Configuration; read during the call. @retval SPL_OK        Configuration applied, UE set. @retval SPL_ERR_PARAM Invalid instance (LPUART1 included), NULL cfg, zero clock or rate,                       nearest-rate divider (as USART_InitEx) outside 16..65535. @retval SPL_ERR_STATE UE already set.
 - Level: `PARAM[F] STATE[F]`
 
 ### `USART_TryWrite`
@@ -5253,7 +5255,7 @@ SPL_Status USART_TxComplete(USART_TypeDef *instance, uint8_t *complete);
 SPL_Status USART_InitEx(USART_TypeDef *instance, const USART_InitExTypeDef *cfg);
 ```
 
-@brief Sets up the extended asynchronous frame and leaves the peripheral disabled. UE must be 0. CR1 (M, PCE, PS, OVER8, TE, RE; the rest, FIFOEN, DEAT/DEDT and interrupt enables included, 0), CR2 (STOP + options; the rest 0), CR3 (RTSE/CTSE/HDSEL; the rest 0), PRESC and BRR are written; mode settings made earlier are erased. UE stays 0: if needed USART_FifoConfig / USART_DriverEnableConfig / mode settings, then USART_Enable. LPUART1 is accepted (BRR = round(256*f/baud), 0x300..0xFFFFF). Bound: the BRR computation uses a 64-bit division (a library call on Cortex-M4). ERRATA ES0431 2.13.1 / ES0430 2.17.1 / ES0523 2.13.1: on LPUART1, BRR 0x301..0x3FF with BRR & 0xFF != 0 (kernel/rate ratio between 3 and 4 and not an integer, e.g. 32768 Hz / 9600 Bd) is rejected; raise the kernel clock or lower the rate.
+@brief Sets up the extended asynchronous frame and leaves the peripheral disabled. UE must be 0. CR1 (M, PCE, PS, OVER8, TE, RE; the rest, FIFOEN, DEAT/DEDT and interrupt enables included, 0), CR2 (STOP + options; the rest 0), CR3 (RTSE/CTSE/HDSEL; the rest 0), PRESC and BRR are written; mode settings made earlier are erased. UE stays 0: if needed USART_FifoConfig / USART_DriverEnableConfig / mode settings, then USART_Enable. LPUART1 is accepted (BRR 0x300..0xFFFFF). Each divider is the one of the two next to the ideal value whose rate is nearer to baudrate (equal error: the smaller); a nearest divider outside the range is PARAM, never clamped. Bound: the BRR computation uses a 64-bit division (a library call on Cortex-M4). ERRATA ES0431 2.13.1 / ES0430 2.17.1 / ES0523 2.13.1: on LPUART1, BRR 0x301..0x3FF with BRR & 0xFF != 0 (kernel/rate ratio between 3 and 4 and not an integer, e.g. 32768 Hz / 9600 Bd) is rejected; raise the kernel clock or lower the rate.
 
 - Caller: none beyond the file-header duties (kernel_hz is the kernel clock before PRESC). @param[in] instance USART, UART or LPUART instance. @param[in] cfg      Configuration; read during the call. @retval SPL_OK              Configuration applied; UE cleared. @retval SPL_ERR_PARAM       Invalid argument or unreachable rate (BRR range,                             errata 2.13.1). @retval SPL_ERR_UNSUPPORTED Feature not on the instance (0.5/1.5 stop bits, LPUART x8). @retval SPL_ERR_STATE       UE set.
 - Level: `PARAM[F,r] STATE[F] UNSUPPORTED[r]`

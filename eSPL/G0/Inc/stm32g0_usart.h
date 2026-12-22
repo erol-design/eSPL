@@ -37,7 +37,8 @@ typedef struct
 } USART_InitTypeDef;
 /* Legacy asynchronous 8N1 x16 for USART1..6 (no FIFO, parity, flow control or interrupts).
  * LPUART1/2 -> SPL_ERR_PARAM (BRR formula differs): use USART_InitEx. Not concurrency-safe; only
- * initialize with the peripheral disabled. */
+ * initialize with the peripheral disabled. Divider as USART_InitEx (nearest rate); outside
+ * 16..65535 -> PARAM. */
 /* Caller: none beyond the file-header duties (kernel_hz from RCC_GetUsartKernelClock; this API
  * sets UE = 1 itself). */
 /* Level: PARAM[F] STATE[F] */
@@ -159,7 +160,9 @@ typedef struct
  * incl. FIFOEN, DEAT/DEDT and interrupt enables), CR2 (STOP + options;
  * rest 0), CR3 (RTSE/CTSE/HDSEL; rest 0), PRESC (not on BASIC), BRR. Leaves UE=0: call
  * USART_FifoConfig / USART_DriverEnableConfig if needed, then USART_Enable.
- * Accepts LPUART1/2 (BRR = round(256*f/baud), 0x300..0xFFFFF).
+ * Accepts LPUART1/2 (BRR 0x300..0xFFFFF). Each divider is the one of the two next to the ideal
+ * value whose rate is nearer to baudrate (equal error: the smaller); a nearest divider outside
+ * the range is PARAM, never clamped.
  * ERRATA ES0548 2.13.1: LPUART1/2 with BRR in 0x301..0x3FF and
  * BRR & 0xFF != 0 (kernel/baud ratio non-integer in 3..4, e.g. 32768 Hz /
  * 9600 Bd) -> PARAM, no write; raise the kernel clock or lower the baud. */

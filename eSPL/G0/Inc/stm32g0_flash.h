@@ -70,7 +70,9 @@ typedef struct
 } FLASH_GeometryTypeDef;
 
 /* Wait states for hclk_hz in the range (RM0444 Table 13). Above the range maximum -> PARAM. */
-/* Caller: pass the voltage range actually set in PWR_CR1.VOS. */
+/* Caller: pass the voltage range actually set in PWR_CR1.VOS and HCLK rounded UP to a whole Hz
+ * (RCC_GetClocks truncates: a clock a fraction of 1 Hz above a table limit needs the next wait
+ * state, RM0444 Table 13). */
 /* Level: PARAM[F,r] */
 SPL_Status FLASH_CalcLatency(uint32_t hclk_hz, FLASH_RangeTypeDef range, uint32_t *latency);
 /* ACR.LATENCY (0..2) with read-back check (mismatch -> ERR_HW). */
@@ -157,15 +159,20 @@ typedef struct
  * FLASH_ClearEcc. */
 /* Level: PARAM[F] */
 SPL_Status FLASH_GetEcc(FLASH_EccTypeDef *ecc);
-/* Caller: read FLASH_GetEcc first: the clear loses the latched address. */
-/* Level: - */
+/* Clears ECCD / ECCC (both registers on dual bank), then reads them back: an event still set
+ * (the clear did not take, or a new error came) -> ERR_HW. */
+/* Caller: read FLASH_GetEcc first: the clear loses the latched address. On ERR_HW read
+ * FLASH_GetEcc again: a new event is latched. */
+/* Level: HW[r] */
 SPL_Status FLASH_ClearEcc(void);
 /* Caller: none beyond the file-header duties. */
 /* Level: PARAM[F] */
 SPL_Status FLASH_GetFlags(uint32_t *flags);
-/* Write-1-to-clear of a non-empty subset of FLASH_SR_CLEARABLE. */
+/* Write-1-to-clear of a non-empty subset of FLASH_SR_CLEARABLE, then read back: a flag of the mask
+ * still set -> ERR_HW (e.g. OPTVERR after a failed option load, RM0444 3.7.4: set again at each
+ * reset until the option bytes are fixed). OPTVERR does not block operations. */
 /* Caller: diagnose the error flags (FLASH_GetFlags) before clearing them. */
-/* Level: PARAM[F] */
+/* Level: PARAM[F] HW[r] */
 SPL_Status FLASH_ClearFlags(uint32_t mask);
 
 /* ---- v0.11: mass erase, fast programming, option bytes, protections, OTP

@@ -10,6 +10,9 @@
 #include "stm32g0_dma.h"
 #include "stm32g0_dma_priv.h"
 
+/* TEIF in a channel's ISR / IFCR nibble (GIF=1 TCIF=2 HTIF=4 TEIF=8, stm32g0_dma.h). */
+#define DMA_NIBBLE_TEIF 0x8U
+
 /*
  * Check level (A3, Docs/CHECK_LEVEL.md 5.4 DMA table): SPL_REQUIRE = checked at FULL only (not
  * compiled at FAST). The channel location (controller, index) is found at every level by a pure
@@ -223,6 +226,15 @@ SPL_Status DMA_ClearFlags(DMA_Channel_TypeDef *ch, uint8_t flags)
     SPL_REQUIRE(((flags & DMA_FLAG_GIF) == 0U) || ((ch->CCR & DMA_CCR_EN) == 0U), SPL_ERR_STATE);
 
     controller = Dma_Locate(ch, &index);
+    /* RM0444 10.4.7: a channel stopped by a transfer error (EN cleared by hardware) keeps CNDTR /
+     * CPAR / CMAR and its DMAMUX request; once TEIF is cleared, DMA_Enable would restart the
+     * faulty transfer at once. CNDTR = 0 (no transfer can be served, RM0444 10.6.4) makes the
+     * caller program a new transfer first (Q-020 7a). Every level; EN = 0 only, TEIF set only. */
+    if (((flags & (DMA_FLAG_GIF | DMA_NIBBLE_TEIF)) != 0U) && ((ch->CCR & DMA_CCR_EN) == 0U) &&
+        (((controller->ISR >> (index * 4U)) & DMA_NIBBLE_TEIF) != 0U))
+    {
+        ch->CNDTR = 0U;
+    }
     /* IFCR is write-one-to-clear: do not use read-modify-write. */
     controller->IFCR = ((uint32_t)flags) << (index * 4U);
     /* Read back: the clear reaches the peripheral before return (METHOD 1.7, issue #23). */

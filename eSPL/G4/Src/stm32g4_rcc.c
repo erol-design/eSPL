@@ -720,6 +720,25 @@ static uint32_t Rcc_SourceInUse(RCC_KernelSrcTypeDef src, uint32_t rtcsel)
     return 0U;
 }
 
+/* 1 when CFGR.MCOSEL selects mco (RM0440 7.4.3): the MCO pin is a user of that clock (Q-020 1c,
+ * M460 e11c163c propagation). MCOSEL = SYSCLK is covered by the SYSCLK check. */
+static uint32_t Rcc_McoUses(RCC_McoSourceTypeDef mco)
+{
+    return (((RCC->CFGR & RCC_CFGR_MCOSEL) >> RCC_CFGR_MCOSEL_Pos) == (uint32_t)mco) ? 1U : 0U;
+}
+
+/* 1 when the CRS counts with its bus clock on (APB1ENR1.CRSEN and CRS_CR.CEN): the CRS trims
+ * HSI48 and is a user of it (Q-020 1c). */
+static uint32_t Rcc_CrsUsesHsi48(void)
+{
+#if defined(CRS) && defined(RCC_APB1ENR1_CRSEN)
+    return (((RCC->APB1ENR1 & RCC_APB1ENR1_CRSEN) != 0U) && ((CRS->CR & CRS_CR_CEN) != 0U)) ? 1U
+                                                                                            : 0U;
+#else
+    return 0U;
+#endif
+}
+
 SPL_Status RCC_StopOsc(RCC_OscTypeDef osc)
 {
     uint32_t pllsrc = RCC->PLLCFGR & RCC_PLLCFGR_PLLSRC;
@@ -729,7 +748,7 @@ SPL_Status RCC_StopOsc(RCC_OscTypeDef osc)
     case RCC_OSC_HSI16:
         if ((Rcc_SysclkUses(RCC_CFGR_SW_HSI) != 0U) ||
             ((Rcc_PllActive() != 0U) && (pllsrc == RCC_PLLCFGR_PLLSRC_HSI)) ||
-            (Rcc_SourceInUse(RCC_KCLK_HSI16, 0U) != 0U))
+            (Rcc_SourceInUse(RCC_KCLK_HSI16, 0U) != 0U) || (Rcc_McoUses(RCC_MCO_HSI16) != 0U))
         {
             return SPL_ERR_STATE;
         }
@@ -738,21 +757,25 @@ SPL_Status RCC_StopOsc(RCC_OscTypeDef osc)
     case RCC_OSC_HSE:
         if ((Rcc_SysclkUses(RCC_CFGR_SW_HSE) != 0U) ||
             ((Rcc_PllActive() != 0U) && (pllsrc == RCC_PLLCFGR_PLLSRC_HSE)) ||
-            (Rcc_SourceInUse(RCC_KCLK_HSE, 3U) != 0U)) /* RTCSEL 11 = HSE / 32 */
+            (Rcc_SourceInUse(RCC_KCLK_HSE, 3U) != 0U) || /* RTCSEL 11 = HSE / 32 */
+            (Rcc_McoUses(RCC_MCO_HSE) != 0U))
         {
             return SPL_ERR_STATE;
         }
         RCC->CR &= ~RCC_CR_HSEON;
         break;
     case RCC_OSC_LSI:
-        if (Rcc_SourceInUse(RCC_KCLK_LSI, 2U) != 0U) /* RTCSEL 10 = LSI */
+        /* RTCSEL 10 = LSI; LSCO with LSCOSEL = 0 outputs LSI (RM0440 7.4.27). */
+        if ((Rcc_SourceInUse(RCC_KCLK_LSI, 2U) != 0U) || (Rcc_McoUses(RCC_MCO_LSI) != 0U) ||
+            ((RCC->BDCR & (RCC_BDCR_LSCOEN | RCC_BDCR_LSCOSEL)) == RCC_BDCR_LSCOEN))
         {
             return SPL_ERR_STATE;
         }
         RCC->CSR = RCC->CSR & ~(RCC_CSR_RMVF | RCC_CSR_LSION);
         break;
     case RCC_OSC_HSI48:
-        if (Rcc_SourceInUse(RCC_KCLK_HSI48, 0U) != 0U)
+        if ((Rcc_SourceInUse(RCC_KCLK_HSI48, 0U) != 0U) || (Rcc_McoUses(RCC_MCO_HSI48) != 0U) ||
+            (Rcc_CrsUsesHsi48() != 0U))
         {
             return SPL_ERR_STATE;
         }
@@ -963,8 +986,9 @@ SPL_Status RCC_EnablePll(void)
 SPL_Status RCC_DisablePll(void)
 {
     /* RM0440 7.4.1: PLLON cannot be reset while the PLL clock is SYSCLK. */
+    /* MCOSEL 0101 = PLLCLK (RM0440 7.4.3). */
     if ((Rcc_SysclkUses(RCC_CFGR_SW_PLL) != 0U) || (Rcc_SourceInUse(RCC_KCLK_PLLP, 0U) != 0U) ||
-        (Rcc_SourceInUse(RCC_KCLK_PLLQ, 0U) != 0U))
+        (Rcc_SourceInUse(RCC_KCLK_PLLQ, 0U) != 0U) || (Rcc_McoUses(RCC_MCO_PLL) != 0U))
     {
         return SPL_ERR_STATE;
     }

@@ -95,8 +95,10 @@ typedef struct
 } USART_InitExTypeDef;
 
 /* USART-1. UE = 0 only. Writes PRESC, BRR, CR2, CR3, CR1 (UE, FIFOEN and every interrupt enable 0);
- * GTPR / RTOR / RQR / ICR untouched. LPUART1: BRR = round(256 f / baud), 0x300..0xFFFFF,
- * 3 baud <= f <= 4096 baud.
+ * GTPR / RTOR / RQR / ICR untouched. LPUART1: BRR 0x300..0xFFFFF, 3 baud <= f <= 4096 baud.
+ * Each divider (x16 USARTDIV, x8 USARTDIV / 2, LPUART BRR = 256 f / baud) is the one of the two next
+ * to the ideal value whose rate is nearer to baudrate (equal error: the smaller); a nearest divider
+ * outside its range is PARAM, never clamped.
  * ERRATA ES0392 2.21.2: LPUART1 with 0x300 < BRR < 0x400 (kernel / baud ratio non-integer in
  * 3..4, e.g. 32768 Hz / 9600 Bd) -> SPL_ERR_PARAM; raise the kernel clock or lower the baud. */
 /* Level: PARAM[F] STATE[F] UNSUPPORTED[F] */

@@ -1,5 +1,26 @@
 # eSPL STM32H7 release notes
 
+## v0.4.0-dev, update (2026-12-22)
+
+Defect fixes; the API is unchanged. Host-tested (FULL and FAST, mutation testing); not yet run
+on a board.
+
+- RCC: `RCC_StopOsc`, `RCC_DisablePll1` and `RCC_SetPerKernelSource` refuse (`SPL_ERR_STATE`,
+  no write) while the clock still feeds a running QUADSPI, FMC, SPI, SDMMC, USB or the CRS; before,
+  only the ADC was checked. After the stop the ON bit is read back: still set -> `SPL_ERR_HW`.
+- RCC: `RCC_StartOsc(RCC_OSC_LSE)` reads LSEON back; with the backup domain write-protected it
+  returned `SPL_OK` at the FAST level although nothing was written.
+- RCC / FLASH / PWR: clock limit and flash wait-state checks use the clock rounded up, so a
+  fraction of a hertz above a limit is no longer accepted.
+- FLASH: the flag and ECC clear functions read the status back; a flag still set is `SPL_ERR_HW`.
+- ETH: the DMA status clear also clears the NIS / AIS summary bits; `ETH_Start` clears status
+  left by `ETH_Stop`; `ETH_Stop` refuses while a received frame is still held; `ETH_Init` refuses
+  overlapping rings and buffers.
+- FDCAN: the bit timing calculation finds the nearest sample point over every valid bit length
+  (it returned PARAM for some valid requests); `FDCAN_Init` refuses to route unmatched frames to a
+  Rx FIFO of size 0.
+- USART: the baud divider is the one whose rate is nearest to the request.
+
 ## v0.4.0-dev, update (2026-12-17)
 
 - ETH: `ETH_Stop` spends no further wait after its first time-out. With the PHY clock gone (cable
