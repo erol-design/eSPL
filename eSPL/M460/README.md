@@ -31,7 +31,7 @@ Version: **v0.1.0-dev** (first public snapshot, pre-release). See
 | EQEI | `Inc/m460_eqei.h` | EQEI0..EQEI3 quadrature position, index, compare, speed latch |
 | I2C | `Inc/m460_i2c.h` | I2C0..I2C4 master, one event per call, polled or by interrupt |
 | SPIM | `Inc/m460_spim.h` | serial memory: command frames, DMA, memory mapped read with cache |
-| QSPI | `Inc/m460_qspi.h` | QSPI0, QSPI1 master on 1, 2 or 4 lines, FIFO, events, PDMA requests |
+| QSPI | `Inc/m460_qspi.h` | QSPI0, QSPI1 master / slave: 1, 2, 4 lines, 2-bit, half duplex, receive-only, TX DTR, 8..32 bits, LSB first, byte reorder, automatic select, slave time-out, FIFO, events, PDMA |
 | RTC | `Inc/m460_rtc.h` | calendar, alarm, tick, compensation, spare registers; LXT or LIRC |
 | EADC | `Inc/m460_eadc.h` | EADC0..2 calibration, sample modules, triggers, averaging, interrupts, PDMA |
 | CRC | `Inc/m460_crc.h` | 8, 16, 32 bit checksums with free polynomial |
@@ -113,7 +113,8 @@ includes `../../Common/Inc/spl_status.h` by a relative path.
 
 Host-tested (register models, FULL and FAST, mutation testing), built warning-free with Arm
 Compiler 6 and arm-none-eabi-gcc, and run on a NuMaker-M467HJ board for what the board can show
-without external wiring (2026-12-22: 448 of 448 checks at FULL, 443 of 443 at FAST). Not yet
+without external wiring (2026-12-22: 467 of 467 checks at FULL, 462 of 462 at FAST; that run had
+no Ethernet cable, so three EMAC link tests did not run). Not yet
 shown on the chip: a real CAN bus, an SD card, external memories on SPIM / QSPI, analog accuracy,
 and edges below 1 us.
 
