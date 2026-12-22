@@ -9,8 +9,6 @@ SD memory card layer for the STM32H7, on top of the SDMMC driver `eSPL/H7/Inc/st
 Supported: SDSC, SDHC and SDXC cards, 4-bit bus, up to 25 MHz, or 50 MHz (high speed) if the card supports it.
 Not supported: SPI mode, UHS (1.8 V), SDIO, MMC / eMMC, password lock.
 
-For the Nuvoton M467 use `eSPL/M467/SDH` instead.
-
 ## Use
 
 1. Add `sd_card.c`, `stm32h7_sdmmc.c`, `stm32h7_cache.c` and the RCC and GPIO drivers to the project.
@@ -31,7 +29,7 @@ FatFs is in `resources/ThirdParty/fatfs/0.16-espl`: version R0.16 with the patch
 On the STM32H7 the application writes the FatFs disk functions (`disk_initialize`, `disk_status`, `disk_read`,
 `disk_write`, `disk_ioctl`) with the `SD_*` calls; `eSPL/H7/Examples/H735_SdBench/main.c` contains a working set. FatFs may pass buffers that do not meet the alignment rule above;
 copy those through an aligned buffer. `source/diskio.c` is only the template of the FatFs author, do not compile it
-unchanged. For the M467 these functions are in `eSPL/M467/SDH/Src/m460_sd_diskio.c`.
+unchanged.
 
 ## Status
 

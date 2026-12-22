@@ -8,7 +8,6 @@ USB device layer on top of TinyUSB: code shared by all MCU families and a thin p
 | `common/usb_zc_stream` | Zero-copy bulk stream class: application buffers go directly to the endpoint |
 | `port/stm32g4` | STM32G4 USB full speed |
 | `port/stm32h7` | STM32H7 OTG, full speed device |
-| `port/m460` | Nuvoton M463 / M467 high speed device, with its own TinyUSB device driver `dcd_m460_hsusbd.c` |
 | `Examples` | Keil MDK projects, see below |
 
 TinyUSB is in `resources/ThirdParty/tinyusb/0.21.0-espl`: version 0.21.0 with eSPL fixes, device drivers for
@@ -31,7 +30,7 @@ demonstration; remove it in a product.
 
 ## Using a port
 
-1. Compile `port/<family>/usb_port.c` (for the M460 also `dcd_m460_hsusbd.c`), the files you need from `common`, and the
+1. Compile `port/<family>/usb_port.c`, the files you need from `common`, and the
    TinyUSB sources `tusb.c`, `common/tusb_fifo.c`, `device/usbd.c`, the class files and the device driver.
 2. Write `tusb_config.h` (it includes `usb_port_config.h` of the family) and, for `usb_vendor_winusb`, `usb_app_config.h`.
    The examples show both.
@@ -43,7 +42,7 @@ off in the G4 port because of a silicon erratum.
 
 ## Status
 
-Pre-release. The H7 examples and the M460 port were run on NUCLEO-H753ZI and NuMaker-M467HJ. The G4 example is
+Pre-release. The H7 examples were run on NUCLEO-H753ZI. The G4 example is
 build-tested only.
 
 ## License

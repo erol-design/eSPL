@@ -8,7 +8,6 @@ Ethernet layer for lwIP (`NO_SYS = 1`, raw API) on top of the eSPL Ethernet MAC 
 | `port/lwip` | lwIP configuration: `lwipopts.h`, `lwippools.h`, `arch/cc.h`, `lan_hooks.h` |
 | `port/stm32h7` | Port for `eSPL/H7` (`stm32h7_eth`) |
 | `port/stm32f4` | Port for STM32F407 / F417 with the [Autometry Ethernet driver](../../resources/SPL/STM32F4_SPL/STM32F4xx_ETH_Autometry/README.md); needs the ST Standard Peripheral Library V1.8.1, which is not in this repository |
-| `port/m460` | Port for `eSPL/M467` (`m460_eth`) |
 | `modbus` | Modbus TCP server and RTU slave, see its [README](modbus/README.md) |
 | `Modbus-SM` | The same library plus RTU master and TCP client, see its [README](Modbus-SM/README.md) |
 | `Examples/H753_QuickStart` | One-file lwIP example for NUCLEO-H753ZI: ping, UDP echo, TCP echo |
@@ -28,8 +27,7 @@ uses options that the original does not have.
 5. Call `lan_port_attach`, then `netif_add(..., mac, lan_netif_init, ethernet_input)`. In the main loop call
    `lan_rx_service`, `lan_tx_reclaim` and `sys_check_timeouts`.
 
-Before TCP, DHCP or DNS is used, `lan_rand_init()` must have returned 0. On the M460 the application must provide the
-entropy source `lan_m460_entropy`; the default one reports a failure.
+Before TCP, DHCP or DNS is used, `lan_rand_init()` must have returned 0.
 
 ## Rules
 
@@ -40,7 +38,7 @@ entropy source `lan_m460_entropy`; the default one reports a failure.
 
 ## Status
 
-Pre-release. The H7, STM32F4 and M460 ports were run on NUCLEO-H753ZI, an STM32F407 board and NuMaker-M467HJ. The two
+Pre-release. The H7 and STM32F4 ports were run on NUCLEO-H753ZI and an STM32F407 board. The two
 `QuickStart` examples are build-tested only.
 
 ## License
